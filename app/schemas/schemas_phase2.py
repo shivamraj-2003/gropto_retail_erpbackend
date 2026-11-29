@@ -465,7 +465,7 @@ class WarehouseOut(BaseModel):
 
 
 class WarehouseCreateIn(BaseModel):
-    code: str
+    code: str = Field(pattern=r"^GROW7[0-9]{3}$")  # location code format, e.g. GROW7101
     name: str
     city: str | None = None
 
@@ -498,7 +498,8 @@ class StoreOut(BaseModel):
 
 
 class StoreCreateIn(BaseModel):
-    code: str
+    # store, franchise, dark store, head office: GROS5101, GROF6101, GROD8101, GROH9101
+    code: str = Field(pattern=r"^GRO(S5|F6|D8|H9)[0-9]{3}$")
     name: str
     city: str | None = None
     cluster: str | None = None
