@@ -63,6 +63,8 @@ async def _assert_place_exists(db: AsyncSession, kind: str, place_id) -> str:
 
 
 async def _validate(db: AsyncSession, payload: TransferCreate) -> None:
+    if payload.bill_pending and payload.source_type != "store":
+        raise HTTPException(status_code=400, detail="Sending before the purchase entry is for a store's stock only")
     if not payload.items:
         raise HTTPException(status_code=400, detail="Add at least one product to transfer")
     if payload.source_type == payload.dest_type and payload.source_id == payload.dest_id:
@@ -126,7 +128,7 @@ def _source_store(t: Transfer):
 async def dispatch_transfer(db: AsyncSession, *, current: CurrentUser, payload: TransferCreate) -> Transfer:
     """Create a transfer. With `payload.draft` it is only saved (no stock moves); otherwise it is sent at once."""
     await _validate(db, payload)
-    if not payload.draft:
+    if not payload.draft and not payload.bill_pending:
         await _check_stock(db, payload.source_type, payload.source_id, [(i.product_id, i.dispatched_qty) for i in payload.items])
 
     transfer = Transfer(
@@ -137,6 +139,7 @@ async def dispatch_transfer(db: AsyncSession, *, current: CurrentUser, payload: 
         status="draft" if payload.draft else "dispatched",
         dispatched_by=current.user_id,
         note=(payload.note or "").strip() or None,
+        bill_pending=payload.bill_pending,
     )
     db.add(transfer)
     await db.flush()
@@ -169,6 +172,7 @@ async def update_draft(db: AsyncSession, *, current: CurrentUser, transfer: Tran
     transfer.source_type, transfer.source_id = payload.source_type, payload.source_id
     transfer.dest_type, transfer.dest_id = payload.dest_type, payload.dest_id
     transfer.note = (payload.note or "").strip() or None
+    transfer.bill_pending = payload.bill_pending
     for old in list(transfer.items):
         transfer.items.remove(old)
     await db.flush()
@@ -188,7 +192,8 @@ async def send_draft(db: AsyncSession, *, current: CurrentUser, transfer: Transf
         raise HTTPException(status_code=409, detail="This transfer was already sent")
     await _assert_place_exists(db, transfer.source_type, transfer.source_id)
     await _assert_place_exists(db, transfer.dest_type, transfer.dest_id)
-    await _check_stock(db, transfer.source_type, transfer.source_id, [(i.product_id, float(i.dispatched_qty)) for i in transfer.items])
+    if not transfer.bill_pending:
+        await _check_stock(db, transfer.source_type, transfer.source_id, [(i.product_id, float(i.dispatched_qty)) for i in transfer.items])
     transfer.status = "dispatched"
     transfer.dispatched_by = current.user_id
     transfer.dispatched_at = datetime.now(timezone.utc)

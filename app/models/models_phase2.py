@@ -114,6 +114,8 @@ class Transfer(Base):
     # TR-000123 on screen and paper; assigned by the database.
     transfer_no: Mapped[int] = mapped_column(server_default=text("nextval('transfer_no_seq')"))
     note: Mapped[str | None] = mapped_column(Text)
+    # Sent before the purchase entry was made: the sender's stock may go below zero until that entry is recorded.
+    bill_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     items: Mapped[list["TransferItem"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 

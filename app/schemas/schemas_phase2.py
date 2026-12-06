@@ -139,6 +139,8 @@ class TransferCreate(BaseModel):
     note: str | None = None
     # True = save it for later: nothing is taken out of the sender's stock until it is sent.
     draft: bool = False
+    # Stock arrived but its purchase entry is not made yet: send it without checking the sender's stock (store senders only).
+    bill_pending: bool = False
 
 
 class TransferReceiveItem(BaseModel):
@@ -178,6 +180,7 @@ class TransferOut(BaseModel):
     line_count: int = 0
     total_units: float = 0
     total_value: float = 0  # at cost price
+    bill_pending: bool = False
 
 
 class TransferItemOut(BaseModel):

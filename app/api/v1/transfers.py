@@ -13,6 +13,7 @@ from app.core.database import get_db
 from app.models.models import InventoryBalance, Product, ProductBarcode, Store, User
 from app.models.models_phase2 import Transfer, Warehouse, WarehouseBalance
 from app.schemas.schemas import Page
+from app.services.audit import write_audit
 from app.schemas.schemas_phase2 import (
     TransferCreate,
     TransferDetailOut,
@@ -120,6 +121,7 @@ async def _build(db: AsyncSession, transfers: list[Transfer], *, with_lines: boo
             "dest_name": name_of(t.dest_type, t.dest_id),
             "status": t.status,
             "note": t.note,
+            "bill_pending": t.bill_pending,
             "dispatched_at": t.dispatched_at,
             "received_at": t.received_at,
             "dispatched_by_name": users.get(t.dispatched_by),
@@ -266,6 +268,7 @@ async def source_stock(
     source_id: uuid.UUID,
     q: str | None = None,
     limit: int = 30,
+    include_empty: bool = False,
     db: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require_permission("transfer.transfer.create")),
 ) -> list[dict]:
@@ -276,11 +279,11 @@ async def source_stock(
     _scope_place(source_type, source_id, current)
     if source_type == "store":
         qty_col = InventoryBalance.quantity - InventoryBalance.reserved - InventoryBalance.damaged - InventoryBalance.blocked
-        stmt = (
-            select(Product, qty_col.label("available"))
-            .join(InventoryBalance, InventoryBalance.product_id == Product.id)
-            .where(InventoryBalance.store_id == source_id)
-        )
+        stmt = select(Product, func.coalesce(qty_col, 0).label("available"))
+        if include_empty:  # stock not entered yet: every product can be picked, even one the store holds none of
+            stmt = stmt.join(InventoryBalance, (InventoryBalance.product_id == Product.id) & (InventoryBalance.store_id == source_id), isouter=True)
+        else:
+            stmt = stmt.join(InventoryBalance, InventoryBalance.product_id == Product.id).where(InventoryBalance.store_id == source_id)
     else:
         qty_col = WarehouseBalance.quantity
         stmt = (
@@ -288,7 +291,9 @@ async def source_stock(
             .join(WarehouseBalance, WarehouseBalance.product_id == Product.id)
             .where(WarehouseBalance.warehouse_id == source_id)
         )
-    stmt = stmt.where(Product.is_active.is_(True), qty_col > 0)
+    stmt = stmt.where(Product.is_active.is_(True))
+    if not (include_empty and source_type == "store"):
+        stmt = stmt.where(qty_col > 0)
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -406,6 +411,25 @@ async def remove_draft(
     _scope_place(transfer.source_type, transfer.source_id, current)
     await delete_draft(db, current=current, transfer=transfer)
     await db.commit()
+
+
+@router.post("/{transfer_id}/purchase-entered", response_model=TransferOut)
+async def purchase_entered(
+    transfer_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require_permission("transfer.transfer.create")),
+) -> dict:
+    """The purchase entry for a transfer sent before it was made has now been recorded: take the pending mark off."""
+    transfer = await _get_visible(db, transfer_id, current)
+    _scope_place(transfer.source_type, transfer.source_id, current)
+    transfer.bill_pending = False
+    await write_audit(
+        db, user_id=current.user_id, role_code=current.role_code, store_id=transfer.source_id if transfer.source_type == "store" else None,
+        device_id=current.device_id, action="transfer.purchase_entered", entity_type="transfer", entity_id=transfer.id,
+    )
+    await db.commit()
+    await db.refresh(transfer)
+    return (await _build(db, [transfer], with_lines=False))[0]
 
 
 @router.post("/{transfer_id}/receive", response_model=TransferOut)

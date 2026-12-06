@@ -235,6 +235,7 @@ async def purchase_bill(
                 "discount": float(item.discount_amount or 0),
                 "cess": float(item.cess_amount or 0),
                 "surcharge_rate": float(item.surcharge_rate or 0),
+                "warehouse_id": str(item.warehouse_id) if item.warehouse_id else None,
             }
         )
     bill = build_bill(
