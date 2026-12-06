@@ -130,6 +130,11 @@ class TransferItemIn(BaseModel):
     dispatched_qty: float
 
 
+class PurchaseLinkIn(BaseModel):
+    purchase_item_id: uuid.UUID
+    qty: float
+
+
 class TransferCreate(BaseModel):
     source_type: str
     source_id: uuid.UUID
@@ -141,6 +146,8 @@ class TransferCreate(BaseModel):
     draft: bool = False
     # Stock arrived but its purchase entry is not made yet: send it without checking the sender's stock (store senders only).
     bill_pending: bool = False
+    # The purchase-bill lines this stock comes from; each bill line then shows how much of it has been sent on.
+    from_purchase: list[PurchaseLinkIn] = []
 
 
 class TransferReceiveItem(BaseModel):

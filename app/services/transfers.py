@@ -21,11 +21,12 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
-from app.models.models import Product, Store
-from app.models.models_phase2 import Transfer, TransferItem, Warehouse
+from app.models.models import Product, Purchase, PurchaseItem, Store
+from app.models.models_phase2 import Transfer, TransferItem, TransferPurchaseLink, Warehouse
 from app.schemas.schemas_phase2 import TransferCreate, TransferReceive
 from app.services.approvals import approval_threshold, submit_or_apply
 from app.services.audit import write_audit
@@ -82,6 +83,49 @@ async def _validate(db: AsyncSession, payload: TransferCreate) -> None:
             raise HTTPException(status_code=404, detail="A product in this transfer was not found")
 
 
+async def _check_links(db: AsyncSession, payload: TransferCreate) -> None:
+    """The purchase lines named must be this store's, for products on this transfer, and not more than is being sent."""
+    if not payload.from_purchase:
+        return
+    if payload.source_type != "store":
+        raise HTTPException(status_code=400, detail="Purchase bills are loaded for a store's stock only")
+    want = {i.product_id: i.dispatched_qty for i in payload.items}
+    used: dict = {}
+    for link in payload.from_purchase:
+        if link.qty <= 0:
+            raise HTTPException(status_code=400, detail="Every quantity must be more than 0")
+        line = await db.get(PurchaseItem, link.purchase_item_id)
+        purchase = await db.get(Purchase, line.purchase_id) if line else None
+        if line is None or purchase is None or line.product_id not in want or purchase.store_id != payload.source_id or line.warehouse_id is not None:
+            raise HTTPException(status_code=400, detail="A purchase bill line does not match this transfer")
+        used[line.product_id] = used.get(line.product_id, 0) + link.qty
+        if used[line.product_id] > want[line.product_id] + EPS:
+            raise HTTPException(status_code=400, detail="More is taken from the purchase bills than is being sent")
+
+
+async def _save_links(db: AsyncSession, transfer: Transfer, payload: TransferCreate) -> None:
+    await db.execute(delete(TransferPurchaseLink).where(TransferPurchaseLink.transfer_id == transfer.id))
+    for link in payload.from_purchase:
+        db.add(TransferPurchaseLink(transfer_id=transfer.id, purchase_item_id=link.purchase_item_id, qty=link.qty))
+    await db.flush()
+
+
+async def _count_against_purchases(db: AsyncSession, transfer: Transfer, sign: int) -> None:
+    """Sending adds to each bill line's transferred quantity (and refuses more than is left); cancelling gives it back."""
+    links = (await db.execute(select(TransferPurchaseLink).where(TransferPurchaseLink.transfer_id == transfer.id))).scalars().all()
+    for link in links:
+        line = (await db.execute(select(PurchaseItem).where(PurchaseItem.id == link.purchase_item_id).with_for_update())).scalar_one()
+        qty, done = float(link.qty), float(line.transferred_qty or 0)
+        if sign > 0:
+            left = float(line.quantity) + float(line.free_qty or 0) - float(line.reject_qty or 0) - float(line.hl_qty or 0) - done
+            if qty > left + EPS:
+                product = await db.get(Product, line.product_id)
+                raise HTTPException(status_code=409, detail=f"Only {max(left, 0):g} of {product.name} is left on that purchase bill; you are sending {qty:g}")
+            line.transferred_qty = done + qty
+        else:
+            line.transferred_qty = max(done - qty, 0)
+
+
 async def _check_stock(db: AsyncSession, source_type: str, source_id, items: list[tuple]) -> None:
     """items: (product_id, quantity). The sender must actually have it."""
     for product_id, quantity in items:
@@ -128,6 +172,7 @@ def _source_store(t: Transfer):
 async def dispatch_transfer(db: AsyncSession, *, current: CurrentUser, payload: TransferCreate) -> Transfer:
     """Create a transfer. With `payload.draft` it is only saved (no stock moves); otherwise it is sent at once."""
     await _validate(db, payload)
+    await _check_links(db, payload)
     if not payload.draft and not payload.bill_pending:
         await _check_stock(db, payload.source_type, payload.source_id, [(i.product_id, i.dispatched_qty) for i in payload.items])
 
@@ -147,9 +192,11 @@ async def dispatch_transfer(db: AsyncSession, *, current: CurrentUser, payload: 
         db.add(TransferItem(transfer_id=transfer.id, product_id=item.product_id, dispatched_qty=item.dispatched_qty))
     await db.flush()
     await db.refresh(transfer, attribute_names=["items"])
+    await _save_links(db, transfer, payload)
 
     if not payload.draft:
         await _take_stock_out(db, transfer, current)
+        await _count_against_purchases(db, transfer, 1)
     await write_audit(
         db,
         user_id=current.user_id,
@@ -169,6 +216,7 @@ async def update_draft(db: AsyncSession, *, current: CurrentUser, transfer: Tran
     if transfer.status != "draft":
         raise HTTPException(status_code=409, detail="Only a saved draft can be edited — this one was already sent")
     await _validate(db, payload)
+    await _check_links(db, payload)
     transfer.source_type, transfer.source_id = payload.source_type, payload.source_id
     transfer.dest_type, transfer.dest_id = payload.dest_type, payload.dest_id
     transfer.note = (payload.note or "").strip() or None
@@ -179,6 +227,7 @@ async def update_draft(db: AsyncSession, *, current: CurrentUser, transfer: Tran
     for item in payload.items:
         transfer.items.append(TransferItem(product_id=item.product_id, dispatched_qty=item.dispatched_qty))
     await db.flush()
+    await _save_links(db, transfer, payload)
     await write_audit(
         db, user_id=current.user_id, role_code=current.role_code, store_id=_source_store(transfer), device_id=current.device_id,
         action="transfer.draft_edited", entity_type="transfer", entity_id=transfer.id,
@@ -198,6 +247,7 @@ async def send_draft(db: AsyncSession, *, current: CurrentUser, transfer: Transf
     transfer.dispatched_by = current.user_id
     transfer.dispatched_at = datetime.now(timezone.utc)
     await _take_stock_out(db, transfer, current)
+    await _count_against_purchases(db, transfer, 1)
     await write_audit(
         db, user_id=current.user_id, role_code=current.role_code, store_id=_source_store(transfer), device_id=current.device_id,
         action="transfer.dispatched", entity_type="transfer", entity_id=transfer.id,
@@ -431,6 +481,7 @@ async def cancel_transfer(db: AsyncSession, *, current: CurrentUser, transfer: T
             await adjust_warehouse_balance(db, product_id=item.product_id, warehouse_id=transfer.source_id, delta=qty)
         if transfer.dest_type == "store":
             await adjust_in_transit(db, product_id=item.product_id, store_id=transfer.dest_id, delta=-qty)
+    await _count_against_purchases(db, transfer, -1)
     transfer.status = "cancelled"
     await write_audit(
         db,

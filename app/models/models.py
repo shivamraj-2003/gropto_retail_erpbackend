@@ -661,6 +661,8 @@ class PurchaseItem(Base):
     taxable_amount: Mapped[float | None] = mapped_column(Numeric(12, 2))  # what GST was charged on (None on older lines)
     cash_discount: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default="0")  # the part of the discount taken after GST
     warehouse_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("warehouses.id"))  # None = into the store
+    # How much of this line's stock has been sent on in transfers (cancelled transfers give theirs back).
+    transferred_qty: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False, default=0, server_default="0")
 
 
 class SyncFailure(Base):

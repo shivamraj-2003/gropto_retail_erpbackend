@@ -2,7 +2,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, require_permission, require_store_access
@@ -185,6 +185,30 @@ async def list_purchases(
     return list(result.scalars().all())
 
 
+@router.get("/purchases/transfer-pending")
+async def transfer_pending(
+    store_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require_permission("procurement.purchase.view")),
+) -> dict[str, float]:
+    """For each purchase bill of this store that still has stock not sent on in a transfer: how many units are left."""
+    require_store_access(store_id, current)
+    left = (
+        PurchaseItem.quantity + func.coalesce(PurchaseItem.free_qty, 0) - func.coalesce(PurchaseItem.reject_qty, 0)
+        - func.coalesce(PurchaseItem.hl_qty, 0) - PurchaseItem.transferred_qty
+    )
+    rows = (
+        await db.execute(
+            select(Purchase.id, func.sum(left))
+            .join(PurchaseItem, PurchaseItem.purchase_id == Purchase.id)
+            .where(Purchase.store_id == store_id, PurchaseItem.warehouse_id.is_(None))
+            .group_by(Purchase.id)
+            .having(func.sum(left) > 0)
+        )
+    ).all()
+    return {str(pid): float(units) for pid, units in rows}
+
+
 @router.get("/purchases/{purchase_id}/bill")
 async def purchase_bill(
     purchase_id: uuid.UUID,
@@ -236,6 +260,8 @@ async def purchase_bill(
                 "cess": float(item.cess_amount or 0),
                 "surcharge_rate": float(item.surcharge_rate or 0),
                 "warehouse_id": str(item.warehouse_id) if item.warehouse_id else None,
+                "purchase_item_id": str(item.id),
+                "transferred_qty": float(item.transferred_qty or 0),
             }
         )
     bill = build_bill(

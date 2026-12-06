@@ -135,6 +135,16 @@ class TransferItem(Base):
     resolution: Mapped[str | None] = mapped_column(String)
 
 
+class TransferPurchaseLink(Base):
+    """Which purchase-bill lines a transfer's stock was taken from, so a bill shows how much of it is still to send."""
+
+    __tablename__ = "transfer_purchase_links"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    transfer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("transfers.id", ondelete="CASCADE"), nullable=False)
+    purchase_item_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("purchase_items.id"), nullable=False)
+    qty: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # Procurement expansion
 # ---------------------------------------------------------------------------
