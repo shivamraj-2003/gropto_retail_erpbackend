@@ -1,4 +1,7 @@
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,6 +58,79 @@ async def list_customers(
             for c, pts in rows
         ],
     }
+
+
+class CustomerPatch(BaseModel):
+    name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    credit_limit: float | None = None
+    clear_credit_limit: bool = False
+
+
+class CustomerCreate(CustomerPatch):
+    phone: str
+
+
+@router.post("", status_code=201)
+async def create_customer(
+    body: CustomerCreate,
+    db: AsyncSession = Depends(get_db),
+    _current: CurrentUser = Depends(require_permission("crm.customer.view")),
+) -> dict:
+    digits = "".join(ch for ch in body.phone if ch.isdigit())
+    if len(digits) != 10:
+        raise HTTPException(status_code=422, detail="Phone must be a 10-digit mobile number")
+    if await db.scalar(select(Customer.id).where(Customer.phone == digits)) is not None:
+        raise HTTPException(status_code=409, detail="A customer with this phone number already exists")
+    email = (body.email or "").strip()
+    if email and "@" not in email:
+        raise HTTPException(status_code=422, detail="Email is not valid")
+    if body.credit_limit is not None and body.credit_limit < 0:
+        raise HTTPException(status_code=422, detail="Credit limit cannot be negative")
+    customer = Customer(phone=digits, name=(body.name or "").strip() or None, email=email or None, credit_limit=body.credit_limit)
+    db.add(customer)
+    await db.commit()
+    return {"id": str(customer.id), "phone": customer.phone, "name": customer.name, "email": customer.email,
+            "credit_limit": float(customer.credit_limit) if customer.credit_limit is not None else None,
+            "loyalty_points": 0.0, "created_at": customer.created_at.isoformat() if customer.created_at else None}
+
+
+@router.patch("/{customer_id}")
+async def update_customer(
+    customer_id: uuid.UUID,
+    body: CustomerPatch,
+    db: AsyncSession = Depends(get_db),
+    _current: CurrentUser = Depends(require_permission("crm.customer.view")),
+) -> dict:
+    customer = await db.get(Customer, customer_id)
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    if body.phone is not None:
+        digits = "".join(ch for ch in body.phone if ch.isdigit())
+        if len(digits) != 10:
+            raise HTTPException(status_code=422, detail="Phone must be a 10-digit mobile number")
+        if digits != customer.phone:
+            taken = await db.scalar(select(Customer.id).where(Customer.phone == digits))
+            if taken is not None:
+                raise HTTPException(status_code=409, detail="Another customer already has this phone number")
+            customer.phone = digits
+    if body.name is not None:
+        customer.name = body.name.strip() or None
+    if body.email is not None:
+        email = body.email.strip()
+        if email and "@" not in email:
+            raise HTTPException(status_code=422, detail="Email is not valid")
+        customer.email = email or None
+    if body.clear_credit_limit:
+        customer.credit_limit = None
+    elif body.credit_limit is not None:
+        if body.credit_limit < 0:
+            raise HTTPException(status_code=422, detail="Credit limit cannot be negative")
+        customer.credit_limit = body.credit_limit
+    await db.commit()
+    return {"id": str(customer.id), "phone": customer.phone, "name": customer.name, "email": customer.email,
+            "credit_limit": float(customer.credit_limit) if customer.credit_limit is not None else None}
 
 
 @router.get("/lookup", response_model=CustomerLookupOut)
