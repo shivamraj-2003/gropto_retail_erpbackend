@@ -1,5 +1,6 @@
 import io
 import uuid
+from datetime import date, datetime, time, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -10,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, require_permission, require_store_access
 from app.core.database import get_db
-from app.models.models import InventoryBalance, PriceVariantStock, Product, ProductBarcode, ProductPriceVariant, Store
-from app.models.models_phase2 import Warehouse, WarehouseBalance
+from app.models.models import (
+    AuditLog, InventoryBalance, InventoryMovement, Purchase, PriceVariantStock, Product, ProductBarcode, ProductPriceVariant, Sale, Store, Vendor,
+)
+from app.models.models_phase2 import Transfer, Warehouse, WarehouseBalance
 from app.schemas.schemas import ProductCreate, ProductOut, ProductPriceChangeRequest, ProductPullResponse, ProductUpdate
 from app.services.approvals import submit_or_apply
 from app.services.audit import write_audit
@@ -458,6 +461,88 @@ async def product_stock(
             places.append({"place_type": "warehouse", "place_id": str(wid), "name": name, "code": code, "quantity": float(qty), "reserved": 0.0, "on_the_way": 0.0})
     places.sort(key=lambda r: (-r["quantity"], r["name"]))
     return {"places": places, "total": round(sum(r["quantity"] for r in places), 3)}
+
+
+_LEDGER_LABELS = {
+    "purchase_receipt": "Purchase", "grn_receipt": "Goods received", "opening_stock": "Opening stock", "sale": "Sale",
+    "online_sale": "Online sale", "return_to_saleable": "Sales return", "order_return_to_saleable": "Online return",
+    "transfer_out": "Transfer out", "transfer_in": "Transfer in", "transfer_cancelled": "Transfer cancelled",
+    "stock_count_adjustment": "Stock count adjustment",
+}
+_PRICE_KEYS = ("mrp", "selling_price", "purchase_price")
+
+
+@router.get("/{product_id}/ledger")
+async def product_ledger(
+    product_id: uuid.UUID,
+    store_id: uuid.UUID | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require_permission("catalog.product.view")),
+) -> dict:
+    """Everything that happened to one product, newest first: stock in and out (purchases, sales, transfers, counts)
+    with the running balance, and every change of price. Stock held in warehouses is not in this list (no movement
+    log exists for it)."""
+    product = await db.get(Product, product_id)
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    limit = max(1, min(limit, 100))
+
+    stmt = select(InventoryMovement, Store.name).join(Store, Store.id == InventoryMovement.store_id).where(InventoryMovement.product_id == product_id)
+    if store_id is not None:
+        stmt = stmt.where(InventoryMovement.store_id == store_id)
+    moves = [(m, name) for m, name in (await db.execute(stmt.order_by(InventoryMovement.created_at, InventoryMovement.id))).all() if current.owns_store(m.store_id)]
+
+    ids = lambda *types: {m.source_id for m, _ in moves if m.source_type in types}  # noqa: E731
+    purchases = {p.id: (p, vname) for p, vname in (await db.execute(select(Purchase, Vendor.name).join(Vendor, Vendor.id == Purchase.vendor_id).where(Purchase.id.in_(ids("purchase_item"))))).all()} if ids("purchase_item") else {}
+    sales = {x.id: x for x in (await db.execute(select(Sale).where(Sale.id.in_(ids("sale", "sale_void", "return", "return_item", "sale_item"))))).scalars().all()} if ids("sale", "sale_void", "return", "return_item", "sale_item") else {}
+    transfers = {t.id: t for t in (await db.execute(select(Transfer).where(Transfer.id.in_(ids("transfer_dispatch", "transfer_receipt", "transfer_cancel", "transfer_resolution"))))).scalars().all()} if ids("transfer_dispatch", "transfer_receipt", "transfer_cancel", "transfer_resolution") else {}
+
+    rows: list[dict] = []
+    balance = 0.0
+    for m, store_name in moves:
+        balance += float(m.delta)
+        doc = ""
+        if m.source_id in purchases:
+            p, vname = purchases[m.source_id]
+            doc = f"Bill {p.invoice_number or '-'} · {vname}"
+        elif m.source_id in sales:
+            doc = f"Bill {sales[m.source_id].bill_number}"
+        elif m.source_id in transfers:
+            doc = f"TR-{transfers[m.source_id].transfer_no:06d}"
+        rows.append({
+            "at": m.created_at.isoformat(), "kind": "stock", "type": _LEDGER_LABELS.get(m.reason_code, m.reason_code.replace("_", " ").capitalize()),
+            "document": doc, "store": store_name, "qty_in": float(m.delta) if m.delta > 0 else 0.0,
+            "qty_out": -float(m.delta) if m.delta < 0 else 0.0, "balance": round(balance, 3), "detail": "",
+        })
+
+    audits = (
+        await db.execute(
+            select(AuditLog).where(AuditLog.entity_type == "product", AuditLog.entity_id == product_id).order_by(AuditLog.created_at)
+        )
+    ).scalars().all()
+    for a in audits:
+        old, new = a.old_value or {}, a.new_value or {}
+        changed = [k for k in _PRICE_KEYS if k in new and (k in old and float(old[k]) != float(new[k]) or a.action == "product.created")]
+        if not changed:
+            continue
+        detail = ", ".join((f"{k.replace('_', ' ')} {old[k]} → {new[k]}" if k in old else f"{k.replace('_', ' ')} {new[k]}") for k in changed)
+        rows.append({"at": a.created_at.isoformat(), "kind": "price", "type": "Item created" if a.action == "product.created" else "Price change",
+                     "document": "", "store": "", "qty_in": 0.0, "qty_out": 0.0, "balance": None, "detail": detail})
+
+    rows.sort(key=lambda r: r["at"], reverse=True)
+    if date_from:
+        rows = [r for r in rows if r["at"] >= datetime.combine(date_from, time.min, tzinfo=timezone.utc).isoformat()]
+    if date_to:
+        rows = [r for r in rows if r["at"] <= datetime.combine(date_to, time.max, tzinfo=timezone.utc).isoformat()]
+    return {
+        "product": {"id": str(product.id), "name": product.name, "item_code": product.item_code},
+        "total": len(rows), "balance": round(balance, 3), "items": rows[offset: offset + limit],
+        "totals": {"in": round(sum(r["qty_in"] for r in rows), 3), "out": round(sum(r["qty_out"] for r in rows), 3)},
+    }
 
 
 @router.post("/{product_id}/price-change")
