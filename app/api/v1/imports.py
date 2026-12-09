@@ -29,7 +29,7 @@ TEMPLATES = {
             ("sku", "Yes", "Your own unique code for the product. This is how the file finds an existing product.", "BOURN-500"),
             ("name", "New products", "The name shown on bills and screens. Leave blank on an existing product to keep its name.", "Cadbury Bournvita 500g"),
             ("barcode", "No", "The main barcode. Must not belong to another product.", "8901233012345"),
-            ("uom", "No", "Unit: EA (each), KG, G, L, ML, PKT, BOX, DOZ.", "EA"),
+            ("uom", "No", "Unit: EA (each), PCS (pieces), KG, G, L, ML, PKT, BOX, DOZ.", "EA"),
             ("purchase_price", "No", "What you pay the vendor, per unit.", "215"),
             ("selling_price", "New products", "Price the customer pays, including GST. Changing it on an existing product goes for approval (Super Admin: applied at once).", "240"),
             ("mrp", "No", "The printed price. Cannot be lower than the selling price. Empty = same as selling price.", "250"),
