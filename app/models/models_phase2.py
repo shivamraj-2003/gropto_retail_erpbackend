@@ -226,8 +226,8 @@ class PurchaseOrderItem(Base):
         return self.product.name if self.product else None
 
     @property
-    def product_sku(self) -> str | None:
-        return self.product.sku if self.product else None
+    def product_item_code(self) -> int | None:
+        return self.product.item_code if self.product else None
 
     @property
     def hsn_code(self) -> str | None:

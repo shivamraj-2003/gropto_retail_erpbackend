@@ -41,7 +41,7 @@ async def _get_order(db: AsyncSession, order_id: uuid.UUID) -> Order:
 
 
 async def _with_names(db: AsyncSession, order: Order) -> Order:
-    """Put each line's product name and SKU on it for the response (not stored)."""
+    """Put each line's product name and item code on it for the response (not stored)."""
     ids = {i.product_id for i in order.items}
     if ids:
         from app.models.models import Product
@@ -50,7 +50,7 @@ async def _with_names(db: AsyncSession, order: Order) -> Order:
         for item in order.items:
             p = names.get(item.product_id)
             item.product_name = p.name if p else None
-            item.sku = p.sku if p else None
+            item.item_code = p.item_code if p else None
     return order
 
 

@@ -160,7 +160,7 @@ def _tokens(message: str) -> list[str]:
 
 
 async def _product_lookup(db: AsyncSession, store_id: uuid.UUID, current: CurrentUser, message: str) -> list[dict]:
-    """Finds products the question names — by name, brand, SKU or barcode — and
+    """Finds products the question names — by name, brand, item code or barcode — and
     returns price, tax and stock. Exact SQL, not embeddings: product questions
     need the right row, not a similar one. Falls back to trigram similarity
     (typos like 'amull butter') when pg_trgm is installed."""
@@ -173,10 +173,10 @@ async def _product_lookup(db: AsyncSession, store_id: uuid.UUID, current: Curren
     likes = []
     for i, t in enumerate(toks):
         params[f"t{i}"] = f"%{t}%"
-        likes.append(f"(p.name ilike :t{i} or p.sku ilike :t{i} or p.barcode ilike :t{i} or coalesce(p.brand,'') ilike :t{i})")
+        likes.append(f"(p.name ilike :t{i} or cast(p.item_code as text) ilike :t{i} or p.barcode ilike :t{i} or coalesce(p.brand,'') ilike :t{i})")
     hits = " + ".join(f"case when {c} then 1 else 0 end" for c in likes)
     select = f"""
-        select p.name, p.sku, p.barcode, p.brand, p.uom, p.pack_size, p.mrp, p.selling_price, p.tax_rate,
+        select p.name, p.item_code, p.barcode, p.brand, p.uom, p.pack_size, p.mrp, p.selling_price, p.tax_rate,
                {"p.purchase_price," if show_cost else ""}
                p.is_active,
                {"coalesce(ib.quantity,0) as stock_here," if show_stock else ""}
@@ -290,13 +290,13 @@ def describe(data: dict) -> str:
         if s["low_stock_alerts"]:
             lines.append("Low stock: " + ", ".join(f"{m['name']} ({m['quantity']:g})" for m in s["low_stock_alerts"]) + ".")
     if i := data.get("inventory"):
-        lines.append(f"Inventory: {i['skus_tracked']} SKUs tracked, {i['total_units']:g} units, {i['out_of_stock']} out of stock.")
+        lines.append(f"Inventory: {i['skus_tracked']} items tracked, {i['total_units']:g} units, {i['out_of_stock']} out of stock.")
     if a := data.get("approvals"):
         lines.append(f"Pending approvals: {a['pending_total']}.")
     if c := data.get("customers"):
         lines.append(f"Customers: {c['total_customers']} ({c['new_last_30d']} new in 30 days).")
     for pr in data.get("products_matching_question", []):
-        bits = [f"{pr['name']} (SKU {pr['sku']}): MRP ₹{pr['mrp']:,.2f}, selling ₹{pr['selling_price']:,.2f}"]
+        bits = [f"{pr['name']} (item code {pr['item_code']}): MRP ₹{pr['mrp']:,.2f}, selling ₹{pr['selling_price']:,.2f}"]
         if "stock_here" in pr:
             bits.append(f"{pr['stock_here']:g} in stock here, {pr['stock_all_stores']:g} across all stores")
         lines.append(", ".join(bits) + ".")

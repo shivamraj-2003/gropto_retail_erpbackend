@@ -289,7 +289,6 @@ class ProductBarcode(Base):
 class Product(Base):
     __tablename__ = "products"
     id: Mapped[uuid.UUID] = uuid_pk()
-    sku: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     # A short number staff can type to find the item: typed on the product form, else the next free one (from 100001).
     item_code: Mapped[int] = mapped_column(BigInteger, server_default=text("nextval('product_item_code_seq')"), unique=True, nullable=False)
     barcode: Mapped[str | None] = mapped_column(String, unique=True)

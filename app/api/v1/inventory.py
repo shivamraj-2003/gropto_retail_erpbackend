@@ -218,11 +218,11 @@ async def store_stock(
     current: CurrentUser = Depends(require_permission("inventory.stock.view")),
 ) -> list[dict]:
     """Live stock of one store for the Check Stock screen when you look at a store other than the till's own
-    (the till only keeps its own store's stock on the computer). Search matches name, SKU, barcode (incl. extra
+    (the till only keeps its own store's stock on the computer). Search matches name, item code, barcode (incl. extra
     barcodes), brand and HSN."""
     require_store_access(store_id, current)
     stmt = (
-        select(Product.id, Product.sku, Product.name, Product.barcode, Product.selling_price, Product.mrp, InventoryBalance.quantity)
+        select(Product.id, Product.item_code, Product.name, Product.barcode, Product.selling_price, Product.mrp, InventoryBalance.quantity)
         .join(
             InventoryBalance,
             (InventoryBalance.product_id == Product.id) & (InventoryBalance.store_id == store_id),
@@ -233,7 +233,7 @@ async def store_stock(
     rows = (await db.execute(stmt)).all()
     return [
         {
-            "product_id": str(r.id), "sku": r.sku, "name": r.name, "barcode": r.barcode,
+            "product_id": str(r.id), "item_code": r.item_code, "name": r.name, "barcode": r.barcode,
             "selling_price": float(r.selling_price or 0), "mrp": float(r.mrp or 0), "quantity": float(r.quantity or 0),
         }
         for r in rows
@@ -247,11 +247,11 @@ async def store_snapshot(
     current: CurrentUser = Depends(require_permission("inventory.stock.view")),
 ) -> list[dict]:
     """Bulk stock pull for a device's local stock_snapshot cache — one call instead
-    of one round-trip per SKU. Advisory on the device once cached; this endpoint is
+    of one round-trip per item. Advisory on the device once cached; this endpoint is
     the source of truth at read time."""
     require_store_access(store_id, current)
     stmt = (
-        select(Product.id, Product.sku, Product.name, InventoryBalance.quantity)
+        select(Product.id, Product.item_code, Product.name, InventoryBalance.quantity)
         .join(
             InventoryBalance,
             (InventoryBalance.product_id == Product.id) & (InventoryBalance.store_id == store_id),
@@ -261,7 +261,7 @@ async def store_snapshot(
     )
     rows = (await db.execute(stmt)).all()
     return [
-        {"product_id": str(r.id), "sku": r.sku, "name": r.name, "quantity": float(r.quantity or 0)}
+        {"product_id": str(r.id), "item_code": r.item_code, "name": r.name, "quantity": float(r.quantity or 0)}
         for r in rows
     ]
 

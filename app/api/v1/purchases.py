@@ -243,7 +243,7 @@ async def purchase_bill(
             {
                 "product_id": str(item.product_id),
                 "name": p.name if p else "(removed product)",
-                "sku": p.sku if p else "",
+                "item_code": p.item_code if p else "",
                 "hsn_code": item.hsn_code or (p.hsn_code if p else None),
                 "uom": p.uom if p else "EA",
                 "quantity": float(item.quantity),

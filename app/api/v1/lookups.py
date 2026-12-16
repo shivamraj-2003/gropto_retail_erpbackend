@@ -74,7 +74,7 @@ async def resolve_names(
             for wid, name, code in (await db.execute(select(Warehouse.id, Warehouse.name, Warehouse.code).where(Warehouse.id.in_(ids)))).all():
                 labels[str(wid)] = f"{name} ({code})"
         elif kind == "product":
-            for pid, name, sku in (await db.execute(select(Product.id, Product.name, Product.sku).where(Product.id.in_(ids)))).all():
+            for pid, name, item_code in (await db.execute(select(Product.id, Product.name, Product.item_code).where(Product.id.in_(ids)))).all():
                 labels[str(pid)] = name
         elif kind == "vendor":
             for vid, name in (await db.execute(select(Vendor.id, Vendor.name).where(Vendor.id.in_(ids)))).all():

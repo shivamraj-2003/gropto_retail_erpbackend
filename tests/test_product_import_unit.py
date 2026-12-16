@@ -10,7 +10,7 @@ EXISTING = {
 
 def test_excel_numbers_become_clean_text():
     assert clean_text(8901233012345.0) == "8901233012345"
-    assert clean_text("  SKU-1 ") == "SKU-1"
+    assert clean_text("  ITEM-1 ") == "ITEM-1"
     assert clean_text("") is None and clean_text(None) is None
 
 
@@ -19,9 +19,9 @@ def test_header_names_are_forgiving():
 
 
 def test_new_product_needs_name_and_selling_price():
-    _, msgs = parse_product_row({"sku": "X"}, is_new=True)
+    _, msgs = parse_product_row({"item_code": "1"}, is_new=True)
     assert "Name is required for a new product" in msgs and "Selling price is required for a new product" in msgs
-    fields, msgs = parse_product_row({"sku": "X", "name": "Tea", "selling_price": 50}, is_new=True)
+    fields, msgs = parse_product_row({"item_code": "1", "name": "Tea", "selling_price": 50}, is_new=True)
     assert not msgs and fields["selling_price"] == 50.0
 
 
@@ -38,7 +38,7 @@ def test_mrp_below_selling_price_flagged_for_new_product():
 
 
 def test_blank_cells_leave_existing_values_alone():
-    provided, msgs = parse_product_row({"sku": "S", "name": "", "selling_price": "", "tax_rate": 18}, is_new=False)
+    provided, msgs = parse_product_row({"item_code": "1", "name": "", "selling_price": "", "tax_rate": 18}, is_new=False)
     assert not msgs and provided == {"tax_rate": 18.0}
     assert diff_product(EXISTING, provided) == {}
 

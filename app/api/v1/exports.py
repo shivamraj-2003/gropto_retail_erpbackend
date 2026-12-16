@@ -236,18 +236,18 @@ KINDS: dict[str, Kind] = {
     ),
     "stock": Kind(
         "inventory.stock.view", "Stock by place",
-        """select place, place_code, sku, name, barcode, hsn_code, tax_rate, uom, quantity, purchase_price, round(quantity * purchase_price, 2)
+        """select place, place_code, item_code, name, barcode, hsn_code, tax_rate, uom, quantity, purchase_price, round(quantity * purchase_price, 2)
            from (
-             select 'Store' as place, s.name as place_name, s.code as place_code, p.sku, p.name, p.barcode, p.hsn_code, p.tax_rate, p.uom,
+             select 'Store' as place, s.name as place_name, s.code as place_code, p.item_code, p.name, p.barcode, p.hsn_code, p.tax_rate, p.uom,
                     b.quantity, p.purchase_price, s.id as store_id
              from public.inventory_balances b join public.products p on p.id = b.product_id join public.stores s on s.id = b.store_id
              where p.is_active and b.quantity <> 0
              union all
-             select 'Warehouse', w.name, w.code, p.sku, p.name, p.barcode, p.hsn_code, p.tax_rate, p.uom, b.quantity, p.purchase_price, null
+             select 'Warehouse', w.name, w.code, p.item_code, p.name, p.barcode, p.hsn_code, p.tax_rate, p.uom, b.quantity, p.purchase_price, null
              from public.warehouse_balances b join public.products p on p.id = b.product_id join public.warehouses w on w.id = b.warehouse_id
              where p.is_active and b.quantity <> 0
            ) x where {scope} order by place, place_name, name""",
-        ["Type", "Place code", "SKU", "Product", "Barcode", "HSN", "GST %", "Unit", "Quantity", "Cost price", "Stock value (cost)"],
+        ["Type", "Place code", "Item code", "Product", "Barcode", "HSN", "GST %", "Unit", "Quantity", "Cost price", "Stock value (cost)"],
         scope="(x.store_id = any(:store_ids) or x.store_id is null)",
     ),
 }

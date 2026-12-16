@@ -64,7 +64,7 @@ async def demand_forecast(
                     join vendor_performance_snapshots vps on vps.vendor_id = pu.vendor_id
                     order by pi.product_id, vps.snapshot_date desc, vps.avg_lead_time_days asc
                 )
-                select rp.product_id, p.name, p.sku, rp.min_qty, rp.max_qty, rp.safety_stock,
+                select rp.product_id, p.name, p.item_code, rp.min_qty, rp.max_qty, rp.safety_stock,
                        coalesce(ib.quantity, 0) as current_qty,
                        coalesce(v.daily_velocity, 0) as daily_velocity,
                        coalesce(blt.avg_lead_time_days, 7) as lead_time_days
@@ -97,7 +97,7 @@ async def demand_forecast(
             {
                 "product_id": str(r.product_id),
                 "name": r.name,
-                "sku": r.sku,
+                "item_code": r.item_code,
                 "current_qty": current_qty,
                 "daily_velocity_28d": round(daily_velocity, 2),
                 "lead_time_days": lead_time_days,

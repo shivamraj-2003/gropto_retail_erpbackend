@@ -73,7 +73,7 @@ class OrderItemOut(BaseModel):
     substituted_product_id: uuid.UUID | None
     picked_qty: float | None
     product_name: str | None = None  # so a screen can show the item, not an id
-    sku: str | None = None
+    item_code: int | None = None
 
 
 class OrderDetailOut(OrderOut):

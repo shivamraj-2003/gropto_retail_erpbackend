@@ -12,27 +12,27 @@ from app.models.models_phase3 import DeviceConfig
 router = APIRouter(prefix="/enterprise", tags=["enterprise"])
 
 
-@router.get("/drilldown/store/{store_id}/skus")
-async def store_sku_drilldown(
+@router.get("/drilldown/store/{store_id}/items")
+async def store_item_drilldown(
     store_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require_permission("dashboard.drilldown.view")),
 ) -> list[dict]:
-    """Company -> store -> SKU drill-down: revenue and margin by product for one
+    """Company -> store -> item drill-down: revenue and margin by product for one
     store, the level below the per-store dashboard in app/api/v1/dashboard.py."""
     require_store_access(store_id, current)
     rows = (
         await db.execute(
             text(
                 """
-                select p.sku, p.name, sum(si.quantity) qty, sum(si.line_total) revenue,
+                select p.item_code, p.name, sum(si.quantity) qty, sum(si.line_total) revenue,
                        sum(si.line_total) - sum(si.quantity * coalesce(si.cost_snapshot, p.purchase_price)) est_margin
                 from sale_items si
                 join sales s on s.id = si.sale_id
                 join products p on p.id = si.product_id
                 where s.store_id = :store_id and s.status = 'completed'
                   and s.billed_at > now() - interval '30 days'
-                group by p.sku, p.name
+                group by p.item_code, p.name
                 order by revenue desc limit 50
                 """
             ),
@@ -40,7 +40,7 @@ async def store_sku_drilldown(
         )
     ).all()
     return [
-        {"sku": r.sku, "name": r.name, "qty_30d": float(r.qty), "revenue_30d": float(r.revenue), "est_margin_30d": float(r.est_margin)}
+        {"item_code": r.item_code, "name": r.name, "qty_30d": float(r.qty), "revenue_30d": float(r.revenue), "est_margin_30d": float(r.est_margin)}
         for r in rows
     ]
 

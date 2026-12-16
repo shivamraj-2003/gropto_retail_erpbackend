@@ -313,9 +313,9 @@ async def _evaluate_ceo_alerts(db: AsyncSession) -> list[CeoAlert]:
                 alert_type="stockout_risk",
                 severity="high",
                 store_id=row.store_id,
-                title="Top-Selling SKU Likely to Go Out of Stock",
+                title="Top-Selling Item Likely to Go Out of Stock",
                 description=f"{row.product_name} has {row.quantity:.0f} units left, roughly 3 days of cover at recent sales velocity.",
-                action_required="Raise an urgent reorder or inter-store transfer for this SKU.",
+                action_required="Raise an urgent reorder or inter-store transfer for this item.",
             )
             db.add(new_alert)
             new_alerts.append(new_alert)

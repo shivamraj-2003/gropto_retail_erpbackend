@@ -41,11 +41,11 @@ def test_automatic_code_skips_numbers_typed_by_hand():
 @pytest.mark.parametrize("bad", [0, -5, 10**12])
 def test_item_code_must_be_a_short_positive_number(bad):
     with pytest.raises(ValidationError):
-        ProductCreate(sku="A", name="A", item_code=bad)
+        ProductCreate(name="A", item_code=bad)
     with pytest.raises(ValidationError):
         ProductUpdate(item_code=bad)
 
 
 def test_item_code_is_optional():
-    assert ProductCreate(sku="A", name="A").item_code is None
+    assert ProductCreate(name="A").item_code is None
     assert "item_code" not in ProductUpdate(name="B").model_dump(exclude_unset=True)

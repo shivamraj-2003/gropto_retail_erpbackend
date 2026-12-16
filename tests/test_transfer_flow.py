@@ -24,7 +24,7 @@ class FakeDB:
 
     async def get(self, model, key):
         if model is Product:
-            return SimpleNamespace(id=key, name="Tata Salt 1kg", sku="SALT")
+            return SimpleNamespace(id=key, name="Tata Salt 1kg", item_code=100001)
         return None
 
     def add(self, obj):
@@ -38,6 +38,9 @@ class FakeDB:
     async def refresh(self, obj, attribute_names=None):
         if isinstance(obj, Transfer):
             obj.items = [o for o in self.added if isinstance(o, TransferItem) and o.transfer_id == obj.id]
+
+    async def execute(self, *_a, **_k):
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))  # no purchase-bill links in these scenarios
 
     async def delete(self, obj):
         self.added.remove(obj) if obj in self.added else None

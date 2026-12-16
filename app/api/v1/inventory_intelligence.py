@@ -67,7 +67,7 @@ async def get_abc_xyz_analysis(
 
 
 async def _with_product(db: AsyncSession, store_id: uuid.UUID, rows: list[AbcXyzMetric]) -> list[dict]:
-    """Add product name, SKU, barcode and the stock on hand so the screen can show and filter by them."""
+    """Add product name, item code, barcode and the stock on hand so the screen can show and filter by them."""
     ids = [r.product_id for r in rows]
     products = {}
     on_hand: dict = {}
@@ -86,7 +86,7 @@ async def _with_product(db: AsyncSession, store_id: uuid.UUID, rows: list[AbcXyz
                 "id": r.id, "product_id": r.product_id, "store_id": r.store_id, "abc_class": r.abc_class,
                 "xyz_class": r.xyz_class, "stock_turns": r.stock_turns, "days_of_inventory": r.days_of_inventory,
                 "calculated_at": r.calculated_at,
-                "product_name": p.name if p else None, "sku": p.sku if p else None,
+                "product_name": p.name if p else None, "item_code": p.item_code if p else None,
                 "barcode": p.barcode if p else None, "on_hand": on_hand.get(r.product_id, 0.0),
             }
         )
@@ -207,7 +207,7 @@ async def dead_slow_stock(
         await db.execute(
             text(
                 f"""
-                select p.id as product_id, p.name, p.sku, ib.quantity, p.purchase_price,
+                select p.id as product_id, p.name, p.item_code, ib.quantity, p.purchase_price,
                        coalesce(sold.units_60d, 0) as units_sold_60d
                 from inventory_balances ib
                 join products p on p.id = ib.product_id
@@ -230,7 +230,7 @@ async def dead_slow_stock(
             "category": "dead" if float(r.units_sold_60d) <= 1 else "slow",
             "product_id": str(r.product_id),
             "name": r.name,
-            "sku": r.sku,
+            "item_code": r.item_code,
             "quantity": float(r.quantity),
             "value_tied_up": float(r.quantity) * float(r.purchase_price),
             "units_sold_60d": float(r.units_sold_60d),
@@ -287,7 +287,7 @@ async def sell_through(
                     where im.store_id = :store_id and im.created_at >= current_date - make_interval(days => :days)
                     group by im.product_id
                 )
-                select p.id as product_id, p.name, p.sku,
+                select p.id as product_id, p.name, p.item_code,
                        coalesce(ps.units_sold, 0) as units_sold,
                        coalesce(ib.quantity, 0) - coalesce(pm.net_delta, 0) as beginning_inventory,
                        coalesce(pm.received, 0) as received_during_period
@@ -310,7 +310,7 @@ async def sell_through(
             {
                 "product_id": str(r.product_id),
                 "name": r.name,
-                "sku": r.sku,
+                "item_code": r.item_code,
                 "units_sold": float(r.units_sold),
                 "beginning_inventory": max(float(r.beginning_inventory), 0),
                 "received_during_period": max(float(r.received_during_period), 0),
@@ -338,14 +338,14 @@ async def shrinkage_analytics(
         await db.execute(
             text(
                 """
-                select p.id as product_id, p.name, p.sku,
+                select p.id as product_id, p.name, p.item_code,
                        sum(-im.delta) as shrinkage_units, sum(-im.delta * p.purchase_price) as shrinkage_value
                 from inventory_movements im
                 join products p on p.id = im.product_id
                 join reason_codes_master rcm on rcm.code = im.reason_code and rcm.category = 'shrinkage'
                 where im.store_id = :store_id and im.delta < 0
                   and im.created_at >= current_date - make_interval(days => :days)
-                group by p.id, p.name, p.sku
+                group by p.id, p.name, p.item_code
                 order by shrinkage_value desc
                 """
             ),
@@ -356,7 +356,7 @@ async def shrinkage_analytics(
         {
             "product_id": str(r.product_id),
             "name": r.name,
-            "sku": r.sku,
+            "item_code": r.item_code,
             "shrinkage_units": float(r.shrinkage_units),
             "shrinkage_value": float(r.shrinkage_value),
         }
@@ -378,8 +378,8 @@ async def inventory_ageing(
 ) -> list[dict]:
     """Point 18 audit fix: ageing (how long stock has sat, by receipt date)
     previously existed only as a company-wide aggregate inside
-    dashboard.py's ceo-command-center, with no store filter and no SKU-level
-    list — just four bucket totals. This is the real per-SKU equivalent,
+    dashboard.py's ceo-command-center, with no store filter and no item-level
+    list — just four bucket totals. This is the real per-item equivalent,
     bucketed by inventory_batches.created_at, distinct from Expiry (which
     uses expiry_date, not receipt date)."""
     require_store_access(store_id, current)
@@ -387,7 +387,7 @@ async def inventory_ageing(
         await db.execute(
             text(
                 """
-                select p.id as product_id, p.name, p.sku, ib.batch_number, ib.quantity, ib.purchase_cost, ib.created_at,
+                select p.id as product_id, p.name, p.item_code, ib.batch_number, ib.quantity, ib.purchase_cost, ib.created_at,
                        extract(day from now() - ib.created_at) as days_on_hand
                 from inventory_batches ib
                 join products p on p.id = ib.product_id
@@ -406,7 +406,7 @@ async def inventory_ageing(
             {
                 "product_id": str(r.product_id),
                 "name": r.name,
-                "sku": r.sku,
+                "item_code": r.item_code,
                 "batch_number": r.batch_number,
                 "quantity": float(r.quantity),
                 "value": float(r.quantity) * float(r.purchase_cost),
@@ -425,7 +425,7 @@ async def excess_stock(
 ) -> list[dict]:
     """Point 18 audit fix: excess (overstocked relative to demand velocity)
     previously existed only as a company-wide aggregate in dashboard.py's
-    ceo-command-center — no store filter, no SKU-level list. Distinct from
+    ceo-command-center — no store filter, no item-level list. Distinct from
     Dead Stock (zero/near-zero movement): excess means real but
     disproportionately slow movement — on-hand qty exceeds 90 days of cover
     at the trailing-60-day velocity."""
@@ -440,7 +440,7 @@ async def excess_stock(
                     where s.store_id = :store_id and s.status = 'completed' and s.billed_at >= current_date - interval '60 days'
                     group by si.product_id
                 )
-                select p.id as product_id, p.name, p.sku, ib.quantity, p.purchase_price, v.units_60d
+                select p.id as product_id, p.name, p.item_code, ib.quantity, p.purchase_price, v.units_60d
                 from inventory_balances ib
                 join products p on p.id = ib.product_id
                 join velocity v on v.product_id = p.id
@@ -460,7 +460,7 @@ async def excess_stock(
             {
                 "product_id": str(r.product_id),
                 "name": r.name,
-                "sku": r.sku,
+                "item_code": r.item_code,
                 "quantity": float(r.quantity),
                 "value_tied_up": float(r.quantity) * float(r.purchase_price),
                 "units_sold_60d": float(r.units_60d),
@@ -479,7 +479,7 @@ async def transfer_recommendations(
     existed only as narrative text inside two CEO alert descriptions ("...or
     initiate an inter-store transfer...") — no code identified a real source
     (excess) or destination (shortage) store, or a quantity. This pairs, per
-    SKU, the store with the most days-of-inventory above its own reorder
+    item, the store with the most days-of-inventory above its own reorder
     point against the store below its reorder point with the least stock,
     using each store's own 28-day velocity — real excess and real shortage,
     not a guess."""

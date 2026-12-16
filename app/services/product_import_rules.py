@@ -60,7 +60,7 @@ def split_codes(raw) -> list[str]:
 # Column names people actually use, mapped to the ones the importer understands, so a sheet exported from another
 # billing tool or typed by hand works without renaming its headings. Unknown columns are ignored.
 PRODUCT_ALIASES = {
-    "sku": ("item_code", "product_code", "code", "sku_code", "item_sku", "article_no", "article_code"),
+    "item_code": ("product_code", "code", "article_no", "article_code", "item_no"),
     "name": ("item_name", "product_name", "product", "item", "description", "item_description"),
     "barcode": ("bar_code", "ean", "upc", "barcode_no", "primary_barcode", "main_barcode"),
     "other_barcodes": ("alt_barcodes", "additional_barcodes", "extra_barcodes", "other_barcode", "alternate_barcodes"),

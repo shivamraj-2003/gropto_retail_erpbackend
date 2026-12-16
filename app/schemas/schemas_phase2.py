@@ -195,7 +195,7 @@ class TransferItemOut(BaseModel):
 
     id: uuid.UUID
     product_id: uuid.UUID
-    sku: str
+    item_code: int
     name: str
     brand: str | None = None
     barcode: str | None = None
@@ -220,7 +220,7 @@ class TransferDetailOut(TransferOut):
 
 class TransferSourceStockOut(BaseModel):
     product_id: uuid.UUID
-    sku: str
+    item_code: int
     name: str
     brand: str | None = None
     barcode: str | None = None
@@ -351,7 +351,7 @@ class PurchaseOrderItemOut(BaseModel):
     tax_rate: float
     received_qty: float
     product_name: str | None = None
-    product_sku: str | None = None
+    product_item_code: int | None = None
     hsn_code: str | None = None
 
 

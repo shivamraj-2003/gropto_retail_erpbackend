@@ -37,7 +37,7 @@ sparkle button in the top bar opens the AI chat where you can ask questions abou
         "billing pos till bill sale scan barcode cart customer cash card upi hold split payment coupon discount print "
         "receipt shortcut f2 f3 f4 f5 f6 f8 loyalty price mrp quantity remove clear counter",
         """Billing (the till). Steps to make a bill:
-1. Scan a barcode, or type a product name / SKU in the search box and press Enter or ADD. Each scan adds one unit;
+1. Scan a barcode, or type a product name / item code in the search box and press Enter or ADD. Each scan adds one unit;
    scanning again increases the quantity. If a product is on sale at more than one price, a picker asks which MRP printed on
    the pack; choose the matching one.
 2. Optional: click the customer field (or press F2), type the 10-digit mobile number to attach a customer for loyalty points,
@@ -107,9 +107,9 @@ price change for a date; it goes through approval). Changes to loyalty rules and
     ),
     (
         "Products",
-        "products catalogue add edit sku barcode mrp price selling purchase gst hsn brand category unit variant old stock other price expand collapse buyers who buys deactivate",
-        """Products. Add a product: press Add, fill the name, SKU, barcode, brand, category, unit, MRP, selling price, purchase price,
-GST % and HSN, then save. Search by barcode, SKU, HSN, name or brand. The expand button makes the screen full size and Collapse (or Esc) returns.
+        "products catalogue add edit item code barcode mrp price selling purchase gst hsn brand category unit variant old stock other price expand collapse buyers who buys deactivate",
+        """Products. Add a product: press Add, fill the name, item code, barcode, brand, category, unit, MRP, selling price, purchase price,
+GST % and HSN, then save. Search by barcode, item code, HSN, name or brand. The expand button makes the screen full size and Collapse (or Esc) returns.
 Prices: the main price is the Current price. If a supplier raises the price while old stock remains, add a second price ("Also on sale at
 another price"). The tabs Current price / Old stock show how many units sit at each price; the till then asks which MRP is printed on
 the pack. When the old stock is finished, use the stop-selling button on that old price. "Where the stock is" shows stock by store and
@@ -119,7 +119,7 @@ can go to approval.""",
     (
         "Check Stock",
         "check stock lookup batch expiry fefo fifo expiring ledger quantity available",
-        """Check Stock: search a product name, SKU or barcode to see its stock by store, the batch and expiry ledger (FEFO/FIFO order), and the
+        """Check Stock: search a product name, item code or barcode to see its stock by store, the batch and expiry ledger (FEFO/FIFO order), and the
 list of items expiring in the next 90 days or already expired.""",
     ),
     (
@@ -132,7 +132,7 @@ to the store. A pick cannot finish if the warehouse does not have enough stock; 
     (
         "Stock Transfers",
         "transfer stock between stores warehouse send receive tr slip draft mismatch dispatch csv bulk",
-        """Stock Transfers moves stock between places. New Transfer: choose From and To, add items by scanning or typing a barcode, SKU, name or
+        """Stock Transfers moves stock between places. New Transfer: choose From and To, add items by scanning or typing a barcode, item code, name or
 HSN (or Bulk Select Stock, or upload a CSV; Download Sample CSV gives the format). Save as a draft (nothing leaves the sender) or send it. The
 receiver opens the transfer and enters the good units that arrived and any arrived but not sellable. Statuses: Saved draft, On the way,
 Part received, Received, Quantity mismatch, Mismatch closed, Cancelled. Filters: All, Drafts, Needs checking, date range, place.
@@ -141,7 +141,7 @@ Part received, Received, Quantity mismatch, Mismatch closed, Cancelled. Filters:
     (
         "Stock Counting",
         "stock count counting physical audit variance recount cycle count",
-        """Stock Counting: press start a stock count, choose products (search name, SKU or barcode) or the whole store, then enter the counted
+        """Stock Counting: press start a stock count, choose products (search name, item code or barcode) or the whole store, then enter the counted
 quantities and press Save Counted Quantities. Differences from the system stock are shown and the stock can be adjusted to match.""",
     ),
     (
@@ -183,7 +183,7 @@ How it counts: Amount = Receipt x Rate. GST = (Amount - Discount) x the GST code
 Stock goes up by Receipt + Free - Reject - H.L.; free goods cost nothing, rejected and broken goods never enter stock. A Batch No. also puts the lot
 into Check Stock's batch ledger. A yellow MRP cell means the MRP differs from the product's MRP: when you record, a window asks for each such line whether the new stock sets the price (units already held keep the old MRP as an other price), or only the units on this bill carry the new MRP, or prices stay as they are; you can edit the selling price. Price changes may wait for approval unless you are a Super Admin. The tick box 'Also update product cost prices' sets each product's cost price to what the bill cost per unit before GST, free goods counted in.
 Past entries are listed below with View bill, which prints the vendor bill with the same columns.
-For a long bill use Import Data > Purchase Bill: choose the vendor, bill number and date, pick an Excel or CSV file (sku, receipt, rate plus optional columns), check the preview and save; the bill is saved whole or not at all.""",
+For a long bill use Import Data > Purchase Bill: choose the vendor, bill number and date, pick an Excel or CSV file (item_code, receipt, rate plus optional columns), check the preview and save; the bill is saved whole or not at all.""",
     ),
     (
         "Sales (Insights)",

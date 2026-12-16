@@ -2,7 +2,7 @@
 API call rather than a manual click-through:
 
 - "The same batch replayed three times creates zero additional records"
-- "Two devices selling the same SKU offline both sync with correct final
+- "Two devices selling the same item offline both sync with correct final
   stock" (stock falls by the sum, not overwritten)
 """
 
@@ -62,7 +62,7 @@ async def test_replaying_the_same_batch_three_times_creates_zero_extra_records(
     assert verdicts[2] == "duplicate"
 
 
-async def test_two_devices_selling_same_sku_offline_both_apply_stock_falls_by_sum(
+async def test_two_devices_selling_same_item_offline_both_apply_stock_falls_by_sum(
     client: AsyncClient, super_admin_token: str, cashier_token: str
 ):
     super_headers = auth_headers(super_admin_token)

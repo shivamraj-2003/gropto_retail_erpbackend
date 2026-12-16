@@ -71,7 +71,7 @@ async def replenishment_alerts(
         await db.execute(
             text(
                 """
-                select p.id as product_id, p.sku, p.name, coalesce(ib.quantity, 0) as quantity, rp.min_qty, rp.max_qty,
+                select p.id as product_id, p.item_code, p.name, coalesce(ib.quantity, 0) as quantity, rp.min_qty, rp.max_qty,
                        (select max(created_at) from audit_log
                         where action = 'inventory.replenishment_marked' and entity_type = 'reorder_point'
                           and entity_id = rp.product_id and store_id = rp.store_id) as last_replenished_at
@@ -88,7 +88,7 @@ async def replenishment_alerts(
     return [
         {
             "product_id": str(r.product_id),
-            "sku": r.sku,
+            "item_code": r.item_code,
             "name": r.name,
             "quantity": float(r.quantity),
             "min_qty": float(r.min_qty),

@@ -139,7 +139,7 @@ async def _check_stock(db: AsyncSession, source_type: str, source_id, items: lis
             product = await db.get(Product, product_id)
             raise HTTPException(
                 status_code=409,
-                detail=f"Not enough stock of {product.name} ({product.sku}): {balance:g} available, you are sending {quantity:g}",
+                detail=f"Not enough stock of {product.name} (item {product.item_code}): {balance:g} available, you are sending {quantity:g}",
             )
 
 

@@ -32,7 +32,6 @@ def _filtered(stmt, q: str | None, active_only: bool, missing: str | None):
         stmt = stmt.where(
             or_(
                 Product.name.ilike(like),
-                Product.sku.ilike(like),
                 cast(Product.item_code, String).ilike(like),
                 Product.barcode.ilike(like),
                 Product.brand.ilike(like),
@@ -214,11 +213,11 @@ async def export_products(
     wb = Workbook()
     ws = wb.active
     ws.title = "Products"
-    ws.append(["sku", "name", "barcode", "uom", "purchase_price", "selling_price", "mrp", "tax_rate", "hsn_code", "other_barcodes"])
+    ws.append(["item_code", "name", "barcode", "uom", "purchase_price", "selling_price", "mrp", "tax_rate", "hsn_code", "other_barcodes"])
     for p in rows:
         ws.append(
             [
-                p.sku, p.name, p.barcode or "", p.uom, float(p.purchase_price), float(p.selling_price), float(p.mrp),
+                p.item_code, p.name, p.barcode or "", p.uom, float(p.purchase_price), float(p.selling_price), float(p.mrp),
                 float(p.tax_rate), p.hsn_code or "", ", ".join(b.barcode for b in p.alt_barcodes),
             ]
         )
@@ -264,7 +263,7 @@ def _check_numbers(**values: float | None) -> None:
 
 
 async def _assert_unique(
-    db: AsyncSession, *, sku: str | None, barcodes: list[str], item_code: int | None = None, except_id: uuid.UUID | None = None
+    db: AsyncSession, *, barcodes: list[str], item_code: int | None = None, except_id: uuid.UUID | None = None
 ) -> None:
     if item_code is not None:
         taken = (await db.execute(select(Product.id, Product.name).where(Product.item_code == item_code))).first()
@@ -274,10 +273,6 @@ async def _assert_unique(
         owner = await barcode_owner(db, str(item_code))
         if owner is not None and owner != except_id:
             raise HTTPException(status_code=409, detail=f"Item code {item_code} is another product's barcode")
-    if sku:
-        clash = (await db.execute(select(Product.id).where(Product.sku == sku))).scalar_one_or_none()
-        if clash is not None and clash != except_id:
-            raise HTTPException(status_code=409, detail=f"SKU {sku} already exists")
     for code in barcodes:
         owner = await barcode_owner(db, code)
         if owner is not None and owner != except_id:
@@ -291,17 +286,16 @@ async def create_product(
     current: CurrentUser = Depends(require_permission("catalog.product.create")),
 ) -> Product:
     data = payload.model_dump(exclude={"extra_barcodes", "other_prices"})
-    data["sku"] = data["sku"].strip()
     data["name"] = data["name"].strip()
     data["barcode"], extras = clean_barcodes(data["barcode"], payload.extra_barcodes)
-    if not data["sku"] or not data["name"]:
-        raise HTTPException(status_code=400, detail="SKU and name are required")
+    if not data["name"]:
+        raise HTTPException(status_code=400, detail="Name is required")
     _check_numbers(selling_price=data["selling_price"], mrp=data["mrp"], purchase_price=data["purchase_price"], pack_size=data["pack_size"], tax_rate=data["tax_rate"])
     if not data["mrp"]:
         data["mrp"] = data["selling_price"]
     elif data["mrp"] < data["selling_price"]:
         raise HTTPException(status_code=400, detail="MRP cannot be lower than the selling price")
-    await _assert_unique(db, sku=data["sku"], barcodes=([data["barcode"]] if data["barcode"] else []) + extras, item_code=data["item_code"])
+    await _assert_unique(db, barcodes=([data["barcode"]] if data["barcode"] else []) + extras, item_code=data["item_code"])
     seen_prices = {(float(data["mrp"]), float(data["selling_price"]))}
     variants: list[ProductPriceVariant] = []
     for extra in payload.other_prices:
@@ -367,7 +361,7 @@ async def update_product(
     if "item_code" in changes and changes["item_code"] in (None, product.item_code):
         changes.pop("item_code")
     _check_numbers(purchase_price=changes.get("purchase_price"), pack_size=changes.get("pack_size"), tax_rate=changes.get("tax_rate"))
-    await _assert_unique(db, sku=None, barcodes=([new_main] if new_main else []) + new_extras, item_code=changes.get("item_code"), except_id=product_id)
+    await _assert_unique(db, barcodes=([new_main] if new_main else []) + new_extras, item_code=changes.get("item_code"), except_id=product_id)
     old = {k: _plain(getattr(product, k)) for k in changes}
     old_extras = [b.barcode for b in product.alt_barcodes]
     for key, value in changes.items():

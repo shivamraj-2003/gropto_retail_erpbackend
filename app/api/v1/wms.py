@@ -53,7 +53,7 @@ async def warehouse_stock(
     ),
 ) -> dict:
     """What is in one warehouse: every product with stock, with HSN, cost value and the soonest expiry.
-    Search by name, SKU, brand, HSN or any barcode of a product."""
+    Search by name, item code, brand, HSN or any barcode of a product."""
     require_warehouse_access(warehouse_id, current)
     if await db.get(Warehouse, warehouse_id) is None:
         raise HTTPException(status_code=404, detail="Warehouse not found")
@@ -66,7 +66,7 @@ async def warehouse_stock(
         like = f"%{q.strip()}%"
         base = base.where(
             or_(
-                Product.name.ilike(like), Product.sku.ilike(like), cast(Product.item_code, String).ilike(like), Product.brand.ilike(like), Product.barcode.ilike(like),
+                Product.name.ilike(like), cast(Product.item_code, String).ilike(like), Product.brand.ilike(like), Product.barcode.ilike(like),
                 Product.hsn_code.ilike(like),
                 Product.id.in_(select(ProductBarcode.product_id).where(ProductBarcode.barcode.ilike(like))),
             )
@@ -102,7 +102,7 @@ async def warehouse_stock(
         n, soonest = batch_info.get(p.id, (0, None))
         items.append(
             {
-                "product_id": str(p.id), "sku": p.sku, "name": p.name, "brand": p.brand, "barcode": p.barcode,
+                "product_id": str(p.id), "item_code": p.item_code, "name": p.name, "brand": p.brand, "barcode": p.barcode,
                 "hsn_code": p.hsn_code, "tax_rate": float(p.tax_rate), "uom": p.uom, "quantity": float(quantity),
                 "unit_cost": float(p.purchase_price), "value": round(float(quantity) * float(p.purchase_price), 2),
                 "batch_count": n, "nearest_expiry": soonest.isoformat() if soonest else None,

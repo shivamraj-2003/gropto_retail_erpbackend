@@ -153,7 +153,7 @@ class AbcXyzOut(BaseModel):
     days_of_inventory: float
     calculated_at: datetime
     product_name: str | None = None
-    sku: str | None = None
+    item_code: int | None = None
     barcode: str | None = None
     on_hand: float = 0
 

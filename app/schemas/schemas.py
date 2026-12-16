@@ -235,7 +235,6 @@ class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     store_quantity: float | None = None
-    sku: str
     item_code: int | None = None
     barcode: str | None
     name: str
@@ -278,7 +277,6 @@ class OtherPriceIn(BaseModel):
 
 
 class ProductCreate(BaseModel):
-    sku: str
     # The short number staff type to find the product. Left out, the next free number is given.
     item_code: int | None = Field(default=None, ge=1, le=999_999_999_999)
     barcode: str | None = None

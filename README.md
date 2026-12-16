@@ -1,7 +1,7 @@
 # Gropto Retail ERP — Backend (Phase 1 + 2 + 3)
 
 FastAPI service implementing the full backend scope from
-[BACKEND_IMPLEMENTATION_PLAN.md](BACKEND_IMPLEMENTATION_PLAN.md): Phase 1 (MVP),
+the implementation plan: Phase 1 (MVP),
 Phase 2 (operational ERP expansion) and Phase 3 (enterprise/omnichannel expansion), backed by a
 Postgres database (Supabase-hosted or any other Postgres — the app just needs a connection
 string). Schema is owned by **Alembic** migrations under `alembic/versions/`; SQLAlchemy models

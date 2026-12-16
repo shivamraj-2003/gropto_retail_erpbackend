@@ -6,7 +6,7 @@ Three hard rules: no deletes via import ever (a missing row means nothing); pric
 changes via import route through the approval engine as one request holding every
 delta; opening stock only imports into an empty balance.
 
-Product sheets create new products and update existing ones by SKU. A blank cell
+Product sheets create new products and update existing ones by item code. A blank cell
 leaves that field alone. Name, barcode, unit, purchase price, GST and HSN apply
 at once; selling price and MRP wait for approval (a Super Admin's apply at once).
 """
@@ -39,12 +39,12 @@ from app.services.product_import_rules import (
     parse_product_row,
 )
 
-PRODUCT_COLUMNS = ["sku", "name", "barcode", "uom", "purchase_price", "selling_price", "mrp", "tax_rate", "hsn_code", "brand", "pack_size", "category"]
+PRODUCT_COLUMNS = ["item_code", "name", "barcode", "uom", "purchase_price", "selling_price", "mrp", "tax_rate", "hsn_code", "brand", "pack_size", "category"]
 # batch_number, mfg_date and expiry_date are optional; when any is given the
 # opening quantity is also recorded as an inventory batch so expiry tracking works.
 # The location (store or warehouse) is picked on screen, not read from the sheet.
-OPENING_STOCK_COLUMNS = ["sku", "quantity", "batch_number", "mfg_date", "expiry_date", "purchase_price"]
-# plus, for a SKU that is not in Products yet: name, selling_price and the other product columns (the same row creates it)
+OPENING_STOCK_COLUMNS = ["item_code", "quantity", "batch_number", "mfg_date", "expiry_date", "purchase_price"]
+# plus, for an item code that is not in Products yet: name, selling_price and the other product columns (the same row creates it)
 
 
 def _blank_cell(raw) -> bool:
@@ -111,9 +111,9 @@ async def stage_products_file(db: AsyncSession, *, file_bytes: bytes, filename: 
         raise
     except Exception as exc:  # noqa: BLE001 — a corrupt/non-Excel upload should read as a plain message
         raise ValueError("Could not read this file — upload an .xlsx Excel file") from exc
-    if "sku" not in header:
+    if "item_code" not in header:
         found = ", ".join(h for h in header if h) or "none"
-        raise ValueError(f"The first row must have a column called sku (this file has: {found})")
+        raise ValueError(f"The first row must have a column called item_code (this file has: {found})")
 
     batch = ImportBatch(import_type="products", uploaded_by=uploaded_by, file_name=filename, file_bytes=file_bytes, status="staged")
     db.add(batch)
@@ -121,32 +121,34 @@ async def stage_products_file(db: AsyncSession, *, file_bytes: bytes, filename: 
 
     all_products = list((await db.execute(select(Product))).scalars().all())
     category_names = {c.id: c.name for c in (await db.execute(select(Category))).scalars().all()}
-    by_sku = {p.sku: p for p in all_products}
-    barcode_owner = {p.barcode: p.sku for p in all_products if p.barcode}
+    by_code = {str(p.item_code): p for p in all_products}
+    barcode_owner = {p.barcode: str(p.item_code) for p in all_products if p.barcode}
     for p in all_products:
         for b in p.alt_barcodes:
-            barcode_owner[b.barcode] = p.sku
-    seen_skus: set[str] = set()
+            barcode_owner[b.barcode] = str(p.item_code)
+    seen_codes: set[str] = set()
     seen_barcodes: dict[str, str] = {}
 
     for i, row in enumerate(data_rows, start=2):
         values = dict(zip(header, row, strict=False))
-        sku = clean_text(values.get("sku")) or ""
-        existing = by_sku.get(sku)
+        code = _code(values.get("item_code"))
+        existing = by_code.get(code)
         provided, messages = parse_product_row(values, is_new=existing is None)
-        if not sku:
-            messages.append("SKU is missing")
-        elif sku in seen_skus:
-            messages.append("This SKU appears twice in the file")
-        seen_skus.add(sku)
+        if not code:
+            messages.append("Item code is missing")
+        elif not code.isdigit():
+            messages.append(f"Item code {code} must be a number")
+        elif code in seen_codes:
+            messages.append("This item code appears twice in the file")
+        seen_codes.add(code)
 
         for barcode in ([provided["barcode"]] if provided.get("barcode") else []) + provided.get("other_barcodes", []):
             owner = barcode_owner.get(barcode)
-            if owner and owner != sku:
+            if owner and owner != code:
                 messages.append(f"Barcode {barcode} already belongs to {owner}")
-            elif barcode in seen_barcodes and seen_barcodes[barcode] != sku:
+            elif barcode in seen_barcodes and seen_barcodes[barcode] != code:
                 messages.append(f"Barcode {barcode} is used by {seen_barcodes[barcode]} in this file")
-            seen_barcodes.setdefault(barcode, sku)
+            seen_barcodes.setdefault(barcode, code)
 
         changes: dict = {}
         if messages:
@@ -161,7 +163,7 @@ async def stage_products_file(db: AsyncSession, *, file_bytes: bytes, filename: 
             ImportStagingRow(
                 batch_id=batch.id,
                 line_number=i,
-                parsed_values={"sku": sku, **provided, "_changes": changes},
+                parsed_values={"item_code": code, **provided, "_changes": changes},
                 computed_action=action,
                 validation_messages=messages,
             )
@@ -196,8 +198,8 @@ async def preview_batch(db: AsyncSession, batch_id: uuid.UUID) -> dict:
             if v.get("batch_no"):
                 bits.append(f"batch {v['batch_no']}")
             detail = [", ".join(bits) + f" - stock in {v.get('stock_in'):g}, net Rs {v.get('net'):,.2f}"]
-        label = v.get("name") or v.get("sku")
-        rows.append({"line": row.line_number, "sku": v.get("sku"), "label": label, "action": row.computed_action, "detail": detail})
+        label = v.get("name") or v.get("item_code")
+        rows.append({"line": row.line_number, "item_code": v.get("item_code"), "label": label, "action": row.computed_action, "detail": detail})
     return {"batch_id": str(batch_id), "counts": counts, "total_rows": len(batch.rows), "rows": rows[:300]}
 
 
@@ -208,7 +210,7 @@ async def commit_products_batch(db: AsyncSession, batch_id: uuid.UUID, current: 
 
     created, updated = 0, 0
     price_changes: list[dict] = []
-    by_sku = {p.sku: p for p in (await db.execute(select(Product))).scalars().all()}
+    by_code = {str(p.item_code): p for p in (await db.execute(select(Product))).scalars().all()}
     categories = {c.name.strip().lower(): c for c in (await db.execute(select(Category))).scalars().all()}
 
     async def category_id(name: str | None):
@@ -227,17 +229,17 @@ async def commit_products_batch(db: AsyncSession, batch_id: uuid.UUID, current: 
         if row.computed_action not in ("create", "update") or row.validation_messages:
             continue
         v = row.parsed_values
-        product = by_sku.get(v["sku"])
+        product = by_code.get(v["item_code"])
         if row.computed_action == "create" and product is None:
             product = Product(
-                sku=v["sku"], name=v["name"], barcode=v.get("barcode"), uom=v.get("uom") or "EA",
+                item_code=int(v["item_code"]), name=v["name"], barcode=v.get("barcode"), uom=v.get("uom") or "EA",
                 selling_price=v["selling_price"], mrp=v.get("mrp") or v["selling_price"],
                 tax_rate=v.get("tax_rate", 0), hsn_code=v.get("hsn_code"), purchase_price=v.get("purchase_price", 0),
                 brand=v.get("brand"), pack_size=v.get("pack_size", 1), category_id=await category_id(v.get("category")),
             )
             product.alt_barcodes = [ProductBarcode(barcode=c) for c in v.get("other_barcodes", []) if c != product.barcode]
             db.add(product)
-            by_sku[product.sku] = product
+            by_code[str(product.item_code)] = product
             created += 1
             continue
         if product is None:
@@ -266,7 +268,7 @@ async def commit_products_batch(db: AsyncSession, batch_id: uuid.UUID, current: 
             price_changes.append(
                 {
                     "product_id": str(product.id),
-                    "sku": product.sku,
+                    "item_code": product.item_code,
                     "old": {f: c["old"] for f, c in price_part.items()},
                     "new": {f: c["new"] for f, c in price_part.items()},
                 }
@@ -327,9 +329,9 @@ async def stage_opening_stock_file(
         raise
     except Exception as exc:  # noqa: BLE001
         raise ValueError("Could not read this file — upload an .xlsx Excel file") from exc
-    if "sku" not in header or "quantity" not in header:
+    if "item_code" not in header or "quantity" not in header:
         found = ", ".join(h for h in header if h) or "none"
-        raise ValueError(f"The first row must have the columns sku and quantity (this file has: {found}). Prices go in the Other Prices card.")
+        raise ValueError(f"The first row must have the columns item_code and quantity (this file has: {found}). Prices go in the Other Prices card.")
 
     batch = ImportBatch(
         import_type="opening_stock", store_id=store_id, uploaded_by=uploaded_by, file_name=filename,
@@ -338,7 +340,7 @@ async def stage_opening_stock_file(
     db.add(batch)
     await db.flush()
 
-    products = {p.sku: p for p in (await db.execute(select(Product))).scalars().all()}
+    products = {str(p.item_code): p for p in (await db.execute(select(Product))).scalars().all()}
     if store_id is not None:
         already = {
             b.product_id for b in (await db.execute(select(InventoryBalance).where(InventoryBalance.store_id == store_id))).scalars().all()
@@ -349,22 +351,24 @@ async def stage_opening_stock_file(
             for b in (await db.execute(select(WarehouseBalance).where(WarehouseBalance.warehouse_id == warehouse_id))).scalars().all()
         }
     seen: set[str] = set()
-    barcode_owner = {p.barcode: p.sku for p in products.values() if p.barcode}
+    barcode_owner = {p.barcode: str(p.item_code) for p in products.values() if p.barcode}
 
     for i, row in enumerate(data_rows, start=2):
         values = dict(zip(header, row, strict=False))
         messages: list[str] = []
-        sku = clean_text(values.get("sku")) or ""
-        product = products.get(sku)
+        code = _code(values.get("item_code"))
+        product = products.get(code)
         new_product: dict | None = None
-        if not sku:
-            messages.append("SKU is missing")
+        if not code:
+            messages.append("Item code is missing")
+        elif not code.isdigit():
+            messages.append(f"Item code {code} must be a number")
         elif product is None:
-            # one file for products AND stock: a SKU that does not exist yet is created from the same row when it has a name
+            # one file for products AND stock: an item code that does not exist yet is created from the same row when it has a name
             # and a selling price. Without them, say what is missing.
             new_product, product_problems = parse_product_row(values, is_new=True)
             if "name" not in new_product and "selling_price" not in new_product:
-                messages.append(f"SKU {sku} is not in Products yet. Fill name and selling_price in this row to create it here")
+                messages.append(f"Item code {code} is not in Products yet. Fill name and selling_price in this row to create it here")
                 new_product = None
             else:
                 messages.extend(product_problems)
@@ -374,9 +378,9 @@ async def stage_opening_stock_file(
                         messages.append(f"Barcode {code} already belongs to {owner}")
         elif product.id in already:
             messages.append("Opening stock was already loaded for this product here")
-        if sku in seen:
-            messages.append("This SKU appears twice in the file")
-        seen.add(sku)
+        if code in seen:
+            messages.append("This item code appears twice in the file")
+        seen.add(code)
         try:
             quantity = float(values.get("quantity") or 0)
             if quantity <= 0:
@@ -417,7 +421,7 @@ async def stage_opening_stock_file(
                 batch_id=batch.id,
                 line_number=i,
                 parsed_values={
-                    "sku": sku,
+                    "item_code": code,
                     "name": product.name if product else (new_product or {}).get("name"),
                     "product_id": str(product.id) if product else None,
                     "new_product": new_product,
@@ -460,7 +464,7 @@ async def commit_opening_stock_batch(db: AsyncSession, batch_id: uuid.UUID, curr
                     db.add(category)
                     await db.flush()
             created_product = Product(
-                sku=v["sku"], name=n["name"], barcode=n.get("barcode"), uom=n.get("uom") or "EA",
+                item_code=int(v["item_code"]), name=n["name"], barcode=n.get("barcode"), uom=n.get("uom") or "EA",
                 selling_price=n["selling_price"], mrp=n.get("mrp") or n["selling_price"], tax_rate=n.get("tax_rate", 0),
                 hsn_code=n.get("hsn_code"), purchase_price=n.get("purchase_price", v.get("purchase_price") or 0),
                 brand=n.get("brand"), pack_size=n.get("pack_size", 1), category_id=category.id if category else None,
@@ -520,34 +524,34 @@ async def commit_opening_stock_batch(db: AsyncSession, batch_id: uuid.UUID, curr
 
 
 async def stage_other_prices_file(db: AsyncSession, *, file_bytes: bytes, filename: str, uploaded_by: uuid.UUID) -> ImportBatch:
-    """Extra prices (another batch / old stock) for products that already exist, matched by SKU.
-    One row = one extra price; the same SKU can appear on several rows (one per price)."""
+    """Extra prices (another batch / old stock) for products that already exist, matched by item code.
+    One row = one extra price; the same item code can appear on several rows (one per price)."""
     try:
         header, data_rows = _rows_of(file_bytes)
     except ValueError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise ValueError("Could not read this file - upload an .xlsx or .csv file") from exc
-    if not {"sku", "mrp", "selling_price"} <= set(header):
+    if not {"item_code", "mrp", "selling_price"} <= set(header):
         found = ", ".join(h for h in header if h) or "none"
-        raise ValueError(f"The first row must have the columns sku, mrp and selling_price (this file has: {found})")
+        raise ValueError(f"The first row must have the columns item_code, mrp and selling_price (this file has: {found})")
 
     batch = ImportBatch(import_type="other_prices", uploaded_by=uploaded_by, file_name=filename, file_bytes=file_bytes, status="staged")
     db.add(batch)
     await db.flush()
 
-    products = {p.sku: p for p in (await db.execute(select(Product))).scalars().all()}
+    products = {str(p.item_code): p for p in (await db.execute(select(Product))).scalars().all()}
     seen: set[tuple[str, float, float]] = set()
 
     for i, row in enumerate(data_rows, start=2):
         values = dict(zip(header, row, strict=False))
         messages: list[str] = []
-        sku = clean_text(values.get("sku")) or ""
-        product = products.get(sku)
-        if not sku:
-            messages.append("SKU is missing")
+        code = _code(values.get("item_code"))
+        product = products.get(code)
+        if not code:
+            messages.append("Item code is missing")
         elif product is None:
-            messages.append(f"Unknown SKU {sku} - add the product first")
+            messages.append(f"Unknown item code {code} - add the product first")
         numbers: dict[str, float] = {}
         for field in ("mrp", "selling_price"):
             try:
@@ -561,9 +565,9 @@ async def stage_other_prices_file(db: AsyncSession, *, file_bytes: bytes, filena
         if mrp is not None and selling is not None:
             if selling > mrp:
                 messages.append("The selling price cannot be above the MRP")
-            key = (sku, mrp, selling)
+            key = (code, mrp, selling)
             if key in seen:
-                messages.append("This price appears twice for this SKU in the file")
+                messages.append("This price appears twice for this item code in the file")
             seen.add(key)
             if product is not None:
                 if abs(float(product.mrp) - mrp) < 0.005 and abs(float(product.selling_price) - selling) < 0.005:
@@ -585,7 +589,7 @@ async def stage_other_prices_file(db: AsyncSession, *, file_bytes: bytes, filena
                 batch_id=batch.id,
                 line_number=i,
                 parsed_values={
-                    "sku": sku,
+                    "item_code": code,
                     "name": product.name if product else None,
                     "product_id": str(product.id) if product else None,
                     "mrp": mrp,
@@ -675,6 +679,12 @@ VENDOR_TEXT = ("name", "gst_number", "phone", "email", "category", "service_area
                "bank_account_number", "bank_ifsc")
 
 
+def _code(raw) -> str:
+    """An item code cell as text: Excel hands 10000001 back as 10000001.0."""
+    text_value = clean_text(raw) or ""
+    return text_value[:-2] if text_value.endswith(".0") and text_value[:-2].isdigit() else text_value
+
+
 def _diff_fields(obj, provided: dict) -> dict:
     changes = {}
     for field, new in provided.items():
@@ -733,7 +743,7 @@ async def stage_customers_file(db: AsyncSession, *, file_bytes: bytes, filename:
         db.add(
             ImportStagingRow(
                 batch_id=batch.id, line_number=i,
-                parsed_values={"sku": phone, "phone": phone, "label": provided.get("name") or existing.name if existing else provided.get("name"), **provided, "_changes": changes},
+                parsed_values={"item_code": phone, "phone": phone, "label": provided.get("name") or existing.name if existing else provided.get("name"), **provided, "_changes": changes},
                 computed_action=action, validation_messages=messages,
             )
         )
@@ -835,7 +845,7 @@ async def stage_vendors_file(db: AsyncSession, *, file_bytes: bytes, filename: s
             ImportStagingRow(
                 batch_id=batch.id, line_number=i,
                 parsed_values={
-                    "sku": gst or provided.get("phone"), "label": provided.get("name") or (existing.name if existing else None),
+                    "item_code": gst or provided.get("phone"), "label": provided.get("name") or (existing.name if existing else None),
                     "vendor_id": str(existing.id) if existing else None, **provided, "_changes": changes,
                 },
                 computed_action=action, validation_messages=messages,
@@ -885,9 +895,9 @@ def io_bytes(data: bytes):
 # from the file. Unlike the master imports the bill is saved whole or not at all: a half-saved bill would not match the vendor's.
 # ---------------------------------------------------------------------------
 
-PURCHASE_BILL_COLUMNS = ["sku", "bill_serial", "mrp", "batch_no", "hsn_code", "receipt", "free", "reject", "hl", "rate", "discount", "gst", "cess", "surcharge_rate"]
+PURCHASE_BILL_COLUMNS = ["item_code", "bill_serial", "mrp", "batch_no", "hsn_code", "receipt", "free", "reject", "hl", "rate", "discount", "gst", "cess", "surcharge_rate"]
 PURCHASE_BILL_ALIASES = {
-    "sku": ["item_code", "code", "item", "product_code"],
+    "item_code": ["code", "item", "product_code"],
     "bill_serial": ["serial", "bill_serial_no", "sl_no"],
     "mrp": ["mrp_price"],
     "batch_no": ["batch", "batch_number", "batchno"],
@@ -940,7 +950,7 @@ async def stage_purchase_bill_file(
         raise
     except Exception as exc:  # noqa: BLE001
         raise ValueError("Could not read this file - upload an .xlsx or .csv file") from exc
-    missing = [c for c in ("sku", "receipt", "rate") if c not in header]
+    missing = [c for c in ("item_code", "receipt", "rate") if c not in header]
     if missing:
         found = ", ".join(h for h in header if h) or "none"
         raise ValueError(f"The first row must have the columns {', '.join(missing)} (this file has: {found}). Download the template to see them all.")
@@ -949,15 +959,15 @@ async def stage_purchase_bill_file(
     db.add(batch)
     await db.flush()
 
-    by_sku = {p.sku.strip().lower(): p for p in (await db.execute(select(Product))).scalars().all()}
-    by_barcode = {p.barcode.strip().lower(): p for p in by_sku.values() if p.barcode}
+    by_code = {str(p.item_code): p for p in (await db.execute(select(Product))).scalars().all()}
+    by_barcode = {p.barcode.strip().lower(): p for p in by_code.values() if p.barcode}
     bill = {"vendor_id": str(vendor_id), "invoice_number": invoice_number or None, "invoice_date": invoice_date.isoformat() if invoice_date else None}
 
     for i, row in enumerate(data_rows, start=2):
         values = dict(zip(header, row, strict=False))
         messages: list[str] = []
-        code = (clean_text(values.get("sku")) or "").strip()
-        product = by_sku.get(code.lower()) or by_barcode.get(code.lower())
+        code = _code(values.get("item_code"))
+        product = by_code.get(code) or by_barcode.get(code.lower())
         if not code:
             messages.append("Item code is missing")
         elif product is None:
@@ -996,7 +1006,7 @@ async def stage_purchase_bill_file(
                 batch_id=batch.id,
                 line_number=i,
                 parsed_values={
-                    "sku": product.sku if product else code,
+                    "item_code": product.item_code if product else code,
                     "name": product.name if product else None,
                     "product_id": str(product.id) if product else None,
                     "bill_serial": clean_text(values.get("bill_serial")),

@@ -6,14 +6,14 @@ from app.services.imports import PURCHASE_BILL_ALIASES, _number, _rows_of
 def test_the_vendors_own_headings_are_understood():
     csv = "Item Code,Bill Serial,MRP,Batch No.,HSN,Qty,Free,Reject,H.L.,Rate,Disc,GST %,Add. Cess,Surcharge\nA1,1,10,B1,0910,10,1,0,0,6.857,5,5,0,0\n"
     header, rows = _rows_of(csv.encode(), PURCHASE_BILL_ALIASES)
-    assert header == ["sku", "bill_serial", "mrp", "batch_no", "hsn_code", "receipt", "free", "reject", "hl", "rate", "discount", "gst", "cess", "surcharge_rate"]
+    assert header == ["item_code", "bill_serial", "mrp", "batch_no", "hsn_code", "receipt", "free", "reject", "hl", "rate", "discount", "gst", "cess", "surcharge_rate"]
     assert len(rows) == 1
 
 
 def test_our_own_template_headings_are_understood():
-    csv = "sku,bill_serial,mrp,batch_no,hsn_code,receipt,free,reject,hl,rate,discount,gst,cess,surcharge_rate\nA1,1,10,B1,0910,10,,,,6.857,,5,,\n"
+    csv = "item_code,bill_serial,mrp,batch_no,hsn_code,receipt,free,reject,hl,rate,discount,gst,cess,surcharge_rate\nA1,1,10,B1,0910,10,,,,6.857,,5,,\n"
     header, _ = _rows_of(csv.encode(), PURCHASE_BILL_ALIASES)
-    assert header[:3] == ["sku", "bill_serial", "mrp"] and "receipt" in header and "rate" in header and "surcharge_rate" in header
+    assert header[:3] == ["item_code", "bill_serial", "mrp"] and "receipt" in header and "rate" in header and "surcharge_rate" in header
 
 
 def test_numbers_are_read_with_commas_and_percent_signs_and_blank_means_the_default():

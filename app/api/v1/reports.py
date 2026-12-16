@@ -114,11 +114,11 @@ async def inventory_snapshot(
     wb = Workbook()
     ws = wb.active
     ws.title = "Inventory"
-    ws.append(["SKU", "Product", "Store", "Quantity", "Stock Value"])
+    ws.append(["Item code", "Product", "Store", "Quantity", "Stock Value"])
     tot_qty = tot_val = 0.0
     for balance, product in rows:
         val = float(balance.quantity) * float(product.purchase_price)
-        ws.append([product.sku, product.name, str(balance.store_id), float(balance.quantity), val])
+        ws.append([product.item_code, product.name, str(balance.store_id), float(balance.quantity), val])
         tot_qty += float(balance.quantity)
         tot_val += val
     ws.append(["TOTAL", "", "", tot_qty, tot_val])
@@ -408,7 +408,7 @@ async def stock_ledger_report(
     stmt = (
         text(
             """
-            select im.created_at, p.sku, p.name as product_name, im.store_id, im.delta,
+            select im.created_at, p.item_code, p.name as product_name, im.store_id, im.delta,
                    im.reason_code, im.source_type, im.source_id
             from inventory_movements im
             join products p on p.id = im.product_id
@@ -438,9 +438,9 @@ async def stock_ledger_report(
     wb = Workbook()
     ws = wb.active
     ws.title = "Stock Ledger"
-    ws.append(["Timestamp", "SKU", "Product", "Store", "Delta", "Reason Code", "Source Type", "Source ID"])
+    ws.append(["Timestamp", "Item code", "Product", "Store", "Delta", "Reason Code", "Source Type", "Source ID"])
     for r in rows:
-        ws.append([r.created_at.isoformat(), r.sku, r.product_name, str(r.store_id), float(r.delta), r.reason_code, r.source_type, str(r.source_id)])
+        ws.append([r.created_at.isoformat(), r.item_code, r.product_name, str(r.store_id), float(r.delta), r.reason_code, r.source_type, str(r.source_id)])
 
     await write_audit(
         db, user_id=current.user_id, role_code=current.role_code, store_id=store_id, device_id=current.device_id,
@@ -474,7 +474,7 @@ async def _stock_statement(db: AsyncSession, store_id: uuid.UUID, d1: date, d2: 
         await db.execute(
             text(
                 f"""
-                select p.id::text as product_id, p.sku, p.name, p.uom, p.purchase_price,
+                select p.id::text as product_id, p.item_code, p.name, p.uom, p.purchase_price,
                        coalesce(sum(im.delta) filter (where {day} < :d1), 0) as opening,
                        {cols},
                        coalesce(sum(im.delta) filter (where {day} between :d1 and :d2 and not (im.reason_code = any(:named))), 0) as adjustments,
@@ -483,7 +483,7 @@ async def _stock_statement(db: AsyncSession, store_id: uuid.UUID, d1: date, d2: 
                 from products p
                 join inventory_movements im on im.product_id = p.id and im.store_id = :store_id
                 left join inventory_balances ib on ib.product_id = p.id and ib.store_id = :store_id
-                group by p.id, p.sku, p.name, p.uom, p.purchase_price, ib.quantity
+                group by p.id, p.item_code, p.name, p.uom, p.purchase_price, ib.quantity
                 having coalesce(sum(im.delta) filter (where {day} <= :d2), 0) <> 0
                     or bool_or({day} between :d1 and :d2)
                 order by p.name
@@ -498,7 +498,7 @@ async def _stock_statement(db: AsyncSession, store_id: uuid.UUID, d1: date, d2: 
         closing = float(r["closing"])
         value = round(closing * float(r["purchase_price"] or 0), 2)
         row = {
-            "product_id": r["product_id"], "sku": r["sku"], "name": r["name"], "uom": r["uom"], "cost": float(r["purchase_price"] or 0),
+            "product_id": r["product_id"], "item_code": r["item_code"], "name": r["name"], "uom": r["uom"], "cost": float(r["purchase_price"] or 0),
             "opening": float(r["opening"]), "purchases": float(r["purchases"]), "sales_returns": float(r["sales_returns"]),
             "transfers_in": float(r["transfers_in"]), "sales": float(r["sales"]), "transfers_out": float(r["transfers_out"]),
             "adjustments": float(r["adjustments"]), "closing": closing, "closing_value": value,
@@ -552,9 +552,9 @@ async def stock_statement_export(
     wb = Workbook()
     ws = wb.active
     ws.title = "Stock balance sheet"
-    ws.append(["SKU", "Product", "Unit", "Opening", "Purchases", "Sales returns", "Transfers in", "Sales", "Transfers out", "Adjustments", "Closing", "Cost", "Closing value", "Held today", "Difference"])
+    ws.append(["Item code", "Product", "Unit", "Opening", "Purchases", "Sales returns", "Transfers in", "Sales", "Transfers out", "Adjustments", "Closing", "Cost", "Closing value", "Held today", "Difference"])
     for r in data["rows"]:
-        ws.append([r["sku"], r["name"], r["uom"], r["opening"], r["purchases"], r["sales_returns"], r["transfers_in"], r["sales"], r["transfers_out"], r["adjustments"], r["closing"], r["cost"], r["closing_value"], r["balance_today"], r["difference"]])
+        ws.append([r["item_code"], r["name"], r["uom"], r["opening"], r["purchases"], r["sales_returns"], r["transfers_in"], r["sales"], r["transfers_out"], r["adjustments"], r["closing"], r["cost"], r["closing_value"], r["balance_today"], r["difference"]])
     t = data["totals"]
     ws.append(["", "TOTAL", "", t["opening"], t["purchases"], t["sales_returns"], t["transfers_in"], t["sales"], t["transfers_out"], t["adjustments"], t["closing"], "", t["closing_value"], "", ""])
     ws.append([])

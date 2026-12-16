@@ -249,7 +249,7 @@ async def private_label_margin(
     db: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require_permission("promotion.analytics.view")),
 ) -> list[dict]:
-    """Blueprint §9 "Private-label SKU performance and margin tracking" — real
+    """Blueprint §9 "Private-label item performance and margin tracking" — real
     revenue/margin per private-label product from actual sale_items, not
     estimated."""
     if store_id is not None:
@@ -260,7 +260,7 @@ async def private_label_margin(
         await db.execute(
             text(
                 f"""
-                select p.id as product_id, p.name, p.sku, p.brand,
+                select p.id as product_id, p.name, p.item_code, p.brand,
                        sum(si.quantity) as units_sold,
                        sum(si.line_total) as revenue,
                        sum(si.taxable_value) as taxable_revenue,
@@ -271,7 +271,7 @@ async def private_label_margin(
                 join sales s on s.id = si.sale_id
                 where p.is_private_label = true and s.status = 'completed'
                   and s.billed_at >= current_date - interval '90 days' {store_filter}
-                group by p.id, p.name, p.sku, p.brand
+                group by p.id, p.name, p.item_code, p.brand
                 order by gross_margin desc
                 """
             ),
@@ -282,7 +282,7 @@ async def private_label_margin(
         {
             "product_id": str(r.product_id),
             "name": r.name,
-            "sku": r.sku,
+            "item_code": r.item_code,
             "brand": r.brand,
             "units_sold_90d": float(r.units_sold),
             "revenue_90d": float(r.revenue),

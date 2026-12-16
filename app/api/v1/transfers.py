@@ -90,7 +90,7 @@ async def _build(db: AsyncSession, transfers: list[Transfer], *, with_lines: boo
                 {
                     "id": item.id,
                     "product_id": item.product_id,
-                    "sku": p.sku if p else "?",
+                    "item_code": p.item_code if p else "?",
                     "name": p.name if p else "(removed product)",
                     "brand": p.brand if p else None,
                     "barcode": p.barcode if p else None,
@@ -181,7 +181,7 @@ def _filtered(
         by_product = select(TransferItem.transfer_id).join(Product, Product.id == TransferItem.product_id).where(
             or_(
                 Product.name.ilike(like),
-                Product.sku.ilike(like), cast(Product.item_code, String).ilike(like),
+                cast(Product.item_code, String).ilike(like),
                 Product.barcode.ilike(like),
                 Product.hsn_code.ilike(like),
                 Product.id.in_(select(ProductBarcode.product_id).where(ProductBarcode.barcode.ilike(like))),
@@ -207,7 +207,7 @@ async def list_transfers(
     db: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require_permission("transfer.transfer.view")),
 ) -> Page[TransferOut]:
-    """`q` finds a transfer by its number (TR-12, 12), a product name/SKU/barcode/HSN on it, or a note.
+    """`q` finds a transfer by its number (TR-12, 12), a product name/item code/barcode/HSN on it, or a note.
     `place_type`+`place_id` keeps transfers going to or from that place."""
     stmt = _filtered(current, status_filter, q, place_type, place_id, date_from, date_to)
     capped_limit = min(max(limit, 1), 200)
@@ -223,14 +223,14 @@ def _lines_workbook(docs: list[dict], title: str) -> StreamingResponse:
     ws = wb.active
     ws.title = "Transfers"
     ws.append(["Transfer", "Sent on", "From", "To", "Status", "Sent by", "Received on", "Received by", "Note",
-               "SKU", "Product", "Brand", "Barcode", "HSN", "GST %", "Unit", "Cost price", "Sent", "Received", "Difference", "Value (cost)"])
+               "Item code", "Product", "Brand", "Barcode", "HSN", "GST %", "Unit", "Cost price", "Sent", "Received", "Difference", "Value (cost)"])
     for d in docs:
         for i in d["items"]:
             ws.append([
                 d["number"], d["dispatched_at"].strftime("%Y-%m-%d %H:%M") if d["dispatched_at"] else "",
                 d["source_name"], d["dest_name"], d["status"], d["dispatched_by_name"] or "",
                 d["received_at"].strftime("%Y-%m-%d %H:%M") if d["received_at"] else "", d["received_by_name"] or "", d["note"] or "",
-                i["sku"], i["name"], i["brand"] or "", i["barcode"] or "", i["hsn_code"] or "", i["tax_rate"], i["uom"], i["unit_cost"],
+                i["item_code"], i["name"], i["brand"] or "", i["barcode"] or "", i["hsn_code"] or "", i["tax_rate"], i["uom"], i["unit_cost"],
                 i["dispatched_qty"], "" if i["received_qty"] is None else i["received_qty"], "" if i["difference"] is None else i["difference"], i["value"],
             ])
     for col, width in zip("ABCDEFGHIJKLMNOPQRSTU", (12, 17, 22, 22, 14, 16, 17, 16, 24, 14, 32, 14, 16, 10, 8, 7, 11, 9, 10, 11, 13)):
@@ -273,7 +273,7 @@ async def source_stock(
     current: CurrentUser = Depends(require_permission("transfer.transfer.create")),
 ) -> list[dict]:
     """What the sending place actually has (only products with stock), so a transfer can be
-    built from real quantities. Searches name, SKU, brand and every barcode of a product."""
+    built from real quantities. Searches name, item code, brand and every barcode of a product."""
     if source_type not in ("store", "warehouse"):
         raise HTTPException(status_code=400, detail="source_type must be store or warehouse")
     _scope_place(source_type, source_id, current)
@@ -299,7 +299,7 @@ async def source_stock(
         stmt = stmt.where(
             or_(
                 Product.name.ilike(like),
-                Product.sku.ilike(like), cast(Product.item_code, String).ilike(like),
+                cast(Product.item_code, String).ilike(like),
                 Product.brand.ilike(like),
                 Product.barcode.ilike(like),
                 Product.hsn_code.ilike(like),
@@ -310,7 +310,7 @@ async def source_stock(
     return [
         {
             "product_id": p.id,
-            "sku": p.sku,
+            "item_code": p.item_code,
             "name": p.name,
             "brand": p.brand,
             "barcode": p.barcode,
