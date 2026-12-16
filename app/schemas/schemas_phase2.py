@@ -471,6 +471,9 @@ class WarehouseOut(BaseModel):
     code: str
     name: str
     city: str | None
+    address: str | None = None
+    phone: str | None = None
+    email: str | None = None
     is_active: bool
 
 
@@ -478,11 +481,17 @@ class WarehouseCreateIn(BaseModel):
     code: str = Field(pattern=r"^GROW7[0-9]{3}$")  # location code format, e.g. GROW7101
     name: str
     city: str | None = None
+    address: str | None = None
+    phone: str | None = None
+    email: str | None = None
 
 
 class WarehouseUpdateIn(BaseModel):
     name: str | None = None
     city: str | None = None
+    address: str | None = None
+    phone: str | None = None
+    email: str | None = None
     is_active: bool | None = None
 
 

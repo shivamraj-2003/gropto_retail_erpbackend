@@ -251,7 +251,7 @@ async def create_warehouse(
     existing = (await db.execute(select(Warehouse).where(Warehouse.code == payload.code))).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(status_code=409, detail=f"Warehouse code '{payload.code}' already exists")
-    warehouse = Warehouse(code=payload.code, name=payload.name, city=payload.city)
+    warehouse = Warehouse(code=payload.code, name=payload.name, city=payload.city, address=payload.address, phone=payload.phone, email=payload.email)
     db.add(warehouse)
     await db.flush()
     await write_audit(
@@ -277,14 +277,14 @@ async def update_warehouse(
     db: AsyncSession = Depends(get_db),
     current: CurrentUser = Depends(require_permission("masterdata.warehouse.update")),
 ) -> Warehouse:
-    if payload.name is None and payload.city is None and payload.is_active is None:
+    if not payload.model_dump(exclude_none=True):
         raise HTTPException(status_code=400, detail="Provide at least one field to change")
 
     warehouse = await db.get(Warehouse, warehouse_id)
     if warehouse is None:
         raise HTTPException(status_code=404, detail="Warehouse not found")
 
-    old_value = {"name": warehouse.name, "city": warehouse.city, "is_active": warehouse.is_active}
+    old_value = {"name": warehouse.name, "city": warehouse.city, "address": warehouse.address, "phone": warehouse.phone, "email": warehouse.email, "is_active": warehouse.is_active}
     new_value: dict = {}
     if payload.name is not None:
         warehouse.name = payload.name
@@ -292,6 +292,11 @@ async def update_warehouse(
     if payload.city is not None:
         warehouse.city = payload.city
         new_value["city"] = payload.city
+    for field in ("address", "phone", "email"):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(warehouse, field, value.strip() or None)
+            new_value[field] = value.strip() or None
     if payload.is_active is not None:
         warehouse.is_active = payload.is_active
         new_value["is_active"] = payload.is_active
