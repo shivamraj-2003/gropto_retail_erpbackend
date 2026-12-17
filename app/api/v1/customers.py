@@ -9,8 +9,9 @@ from app.api.deps import CurrentUser, require_permission
 from app.api.v1.loyalty import get_or_create_loyalty_config
 from app.core.database import get_db
 from app.models.models import Customer, LoyaltyLedger
+from app.services.audit import write_audit
 from app.schemas.schemas_phase2 import CustomerLookupOut
-from app.services.loyalty import get_balance as get_loyalty_balance
+from app.services.loyalty import apply_ledger_entry, get_balance as get_loyalty_balance
 from app.services.wallet import get_wallet_balance
 
 router = APIRouter(prefix="/customers", tags=["customers"])
@@ -94,6 +95,38 @@ async def create_customer(
     return {"id": str(customer.id), "phone": customer.phone, "name": customer.name, "email": customer.email,
             "credit_limit": float(customer.credit_limit) if customer.credit_limit is not None else None,
             "loyalty_points": 0.0, "created_at": customer.created_at.isoformat() if customer.created_at else None}
+
+
+class AddPoints(BaseModel):
+    points: float
+    reason: str
+
+
+@router.post("/{customer_id}/loyalty-points")
+async def add_loyalty_points(
+    customer_id: uuid.UUID,
+    body: AddPoints,
+    db: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require_permission("loyalty.config.configure")),
+) -> dict:
+    """Gives a customer extra loyalty points (a goodwill or correction entry in the ledger, written to the audit log)."""
+    if not (0 < body.points <= 100000):
+        raise HTTPException(status_code=422, detail="Points must be more than 0 and at most 100000")
+    reason = body.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="Write a reason")
+    if await db.get(Customer, customer_id) is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    entry = await apply_ledger_entry(
+        db, customer_id=customer_id, delta_points=body.points, reason=reason, source_type="manual_add", source_id=uuid.uuid4()
+    )
+    await write_audit(
+        db, user_id=current.user_id, role_code=current.role_code, store_id=None, device_id=current.device_id,
+        action="loyalty.points_added", entity_type="customer", entity_id=customer_id,
+        new_value={"points": body.points, "ledger_id": str(entry.id)}, reason=reason,
+    )
+    await db.commit()
+    return {"balance": await get_loyalty_balance(db, customer_id=customer_id)}
 
 
 @router.patch("/{customer_id}")
