@@ -48,6 +48,9 @@ class LineIn(BaseModel):
     department: str | None = Field(default=None, max_length=60)
     employee: str | None = Field(default=None, max_length=60)
     allocations: list[AllocationIn] = []
+    # a NEW account only: the balance it starts with, and whether that is Dr or Cr
+    opening_balance: float | None = Field(default=None, ge=0)
+    opening_dc: str | None = None
 
 
 class VoucherIn(BaseModel):
@@ -187,6 +190,27 @@ async def create_voucher(
         )
     db.add(voucher)
     await db.flush()
+
+    # New accounts that start with a balance: an Opening voucher, the other side goes to Suspense (to be sorted out later)
+    opening: list[tuple[str, str, str, float]] = []  # dc, key, name, amount
+    for dc, key, name, ln in lines:
+        if ln.opening_balance and ln.opening_balance > 0 and key.startswith("custom:") and key not in {o[1] for o in opening}:
+            odc = (ln.opening_dc or "").upper()
+            if odc not in ("D", "C"):
+                raise HTTPException(status_code=422, detail=f"{name}: say whether the opening balance is Dr or Cr")
+            opening.append((odc, key, name, round(ln.opening_balance, 2)))
+    if opening:
+        net = round(sum(o[3] if o[0] == "D" else -o[3] for o in opening), 2)
+        ob_lines = [FinanceVoucherLine(dc=o[0], account_key=o[1], account_name=o[2], amount=o[3]) for o in opening]
+        if abs(net) > 0.005:
+            ob_lines.append(FinanceVoucherLine(dc="C" if net > 0 else "D", account_key="custom:SUSPENSE", account_group="suspense", account_name="SUSPENSE", amount=abs(net)))
+        ob_no = await next_number(db, payload.store_id, "OPENING", payload.voucher_date)
+        db.add(FinanceVoucher(
+            store_id=payload.store_id, voucher_type="OPENING", voucher_no=ob_no, voucher_date=payload.voucher_date,
+            narration="Opening balance of new account", total_amount=round(sum(o[3] for o in opening if o[0] == "D") + (abs(net) if net < 0 else 0), 2),
+            created_by=current.user_id, lines=ob_lines,
+        ))
+        await db.flush()
     await write_audit(
         db, user_id=current.user_id, role_code=current.role_code, store_id=payload.store_id, device_id=current.device_id,
         action="finance.voucher_created", entity_type="finance_voucher", entity_id=voucher.id, new_value={"voucher_no": number, "type": vtype, "total": total},
