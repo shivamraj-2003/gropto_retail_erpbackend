@@ -458,7 +458,7 @@ async def product_stock(
 
 
 _LEDGER_LABELS = {
-    "purchase_receipt": "Purchase", "grn_receipt": "Goods received", "opening_stock": "Opening stock", "sale": "Sale",
+    "purchase_receipt": "Purchase", "purchase_edit": "Purchase corrected", "grn_receipt": "Goods received", "opening_stock": "Opening stock", "sale": "Sale",
     "online_sale": "Online sale", "return_to_saleable": "Sales return", "order_return_to_saleable": "Online return",
     "transfer_out": "Transfer out", "transfer_in": "Transfer in", "transfer_cancelled": "Transfer cancelled",
     "stock_count_adjustment": "Stock count adjustment",

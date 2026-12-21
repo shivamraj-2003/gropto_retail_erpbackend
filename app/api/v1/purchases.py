@@ -169,6 +169,24 @@ async def create_purchase(
     return purchase
 
 
+@router.put("/purchases/{purchase_id}", response_model=PurchaseOut)
+async def update_purchase(
+    purchase_id: uuid.UUID,
+    payload: PurchaseCreate,
+    db: AsyncSession = Depends(get_db),
+    current: CurrentUser = Depends(require_permission("procurement.purchase.create")),
+) -> Purchase:
+    """Correct a recorded purchase: stock and what the vendor is owed move by the difference."""
+    purchase = await db.get(Purchase, purchase_id, with_for_update=True)
+    if purchase is None:
+        raise HTTPException(status_code=404, detail="Purchase not found")
+    require_store_access(purchase.store_id, current)
+    purchase = await record_purchase(db, payload, current, existing=purchase)
+    await db.commit()
+    await db.refresh(purchase)
+    return purchase
+
+
 @router.get("/purchases", response_model=list[PurchaseOut])
 async def list_purchases(
     store_id: uuid.UUID | None = None,

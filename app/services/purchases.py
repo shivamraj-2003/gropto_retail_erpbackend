@@ -16,7 +16,7 @@ from app.api.deps import CurrentUser
 from datetime import date, timedelta
 
 from app.models.models import InventoryBalance, PriceVariantStock, Product, Purchase, PurchaseItem, Vendor
-from app.models.models_phase2 import Payable
+from app.models.models_phase2 import Payable, TransferPurchaseLink
 from app.models.models_phase4 import InventoryBatch
 from app.schemas.schemas import PurchaseCreate
 from app.services.approvals import submit_or_apply
@@ -27,9 +27,54 @@ from app.services.purchase_bill import ALLOWED_GST_RATES, line_amounts, stock_in
 from app.services.purchase_prices import default_selling_price, mrp_differs, units_at_current_price
 
 
-async def record_purchase(db: AsyncSession, payload: PurchaseCreate, current: CurrentUser, *, source: str = "entry") -> Purchase:
+async def _check_editable(db: AsyncSession, purchase: Purchase, payload: PurchaseCreate, current: CurrentUser) -> None:
+    if payload.store_id != purchase.store_id:
+        raise HTTPException(status_code=422, detail="A purchase cannot be moved to another store")
+    if any(float(i.transferred_qty or 0) > 0 for i in purchase.items) or await db.scalar(
+        select(TransferPurchaseLink.id).where(TransferPurchaseLink.purchase_item_id.in_([i.id for i in purchase.items])).limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Stock from this bill was used in a transfer, so it cannot be modified")
+    if any(i.warehouse_id is not None and not current.owns_warehouse(i.warehouse_id) for i in purchase.items):
+        raise HTTPException(status_code=403, detail="This bill received stock into a warehouse you cannot use")
+
+
+async def _take_back(db: AsyncSession, purchase: Purchase) -> tuple[dict, dict]:
+    """Removes a saved bill's lines and batches; returns the stock they had put in, as negative numbers to add the new lines onto."""
+    store_stock: dict[uuid.UUID, float] = {}
+    warehouse_stock: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    for old in list(purchase.items):
+        went_in = float(stock_in(float(old.quantity), float(old.free_qty or 0), float(old.reject_qty or 0), float(old.hl_qty or 0)))
+        if old.warehouse_id is None:
+            store_stock[old.product_id] = store_stock.get(old.product_id, 0) - went_in
+        else:
+            key = (old.product_id, old.warehouse_id)
+            warehouse_stock[key] = warehouse_stock.get(key, 0) - went_in
+        if old.batch_no and went_in > 0:
+            where = (
+                (InventoryBatch.store_id == purchase.store_id, InventoryBatch.warehouse_id.is_(None))
+                if old.warehouse_id is None
+                else (InventoryBatch.warehouse_id == old.warehouse_id,)
+            )
+            batch = await db.scalar(
+                select(InventoryBatch).where(InventoryBatch.product_id == old.product_id, InventoryBatch.batch_number == old.batch_no, *where)
+            )
+            if batch is not None:
+                batch.quantity = float(batch.quantity) - went_in
+        await db.delete(old)
+    await db.flush()
+    return store_stock, warehouse_stock
+
+
+async def record_purchase(
+    db: AsyncSession, payload: PurchaseCreate, current: CurrentUser, *, source: str = "entry", existing: Purchase | None = None
+) -> Purchase:
+    """With `existing`, that bill is rewritten in place: same record, stock and the amount owed moved by the difference."""
     if not payload.items:
         raise HTTPException(status_code=422, detail="Add at least one line")
+    if existing is not None:
+        await _check_editable(db, existing, payload, current)
+        for item in payload.items:
+            item.mrp_action = "keep"  # a price change was decided when the bill was first entered
     products = {
         p.id: p
         for p in (await db.execute(select(Product).where(Product.id.in_({i.product_id for i in payload.items})))).scalars().all()
@@ -78,7 +123,7 @@ async def record_purchase(db: AsyncSession, payload: PurchaseCreate, current: Cu
         raise HTTPException(status_code=403, detail="You are not allowed to change product cost prices")
 
     total = sum((r[3]["payable"] for r in rows), 0)  # what the vendor is owed
-    purchase = Purchase(
+    header = dict(
         vendor_id=payload.vendor_id,
         store_id=payload.store_id,
         invoice_number=payload.invoice_number,
@@ -91,26 +136,45 @@ async def record_purchase(db: AsyncSession, payload: PurchaseCreate, current: Cu
         gst_before_discount=before,
         cash_discount_after_gst=payload.cash_discount_after_gst,
         total_amount=total,
-        created_by=current.user_id,
     )
-    db.add(purchase)
+    paid = 0.0
+    payable = None
+    old_value = None
+    store_stock: dict[uuid.UUID, float] = {}
+    warehouse_stock: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
+    if existing is None:
+        purchase = Purchase(**header, created_by=current.user_id)
+        db.add(purchase)
+    else:
+        purchase = existing
+        payable = await db.scalar(select(Payable).where(Payable.purchase_id == purchase.id).with_for_update())
+        if payable is not None:
+            paid = round(float(payable.original_amount) - float(payable.amount_due), 2)
+        if paid > 0.005 and payload.vendor_id != purchase.vendor_id:
+            raise HTTPException(status_code=409, detail="Money has been paid on this bill, so the vendor cannot be changed")
+        if float(total) < paid - 0.005:
+            raise HTTPException(status_code=409, detail=f"₹{paid:.2f} is already paid on this bill; the new total cannot be less")
+        old_value = {"total_amount": float(purchase.total_amount), "vendor_id": str(purchase.vendor_id), "invoice_number": purchase.invoice_number,
+                     "lines": [{"product_id": str(i.product_id), "quantity": float(i.quantity), "unit_cost": float(i.unit_cost)} for i in purchase.items]}
+        store_stock, warehouse_stock = await _take_back(db, purchase)
+        for field, value in header.items():
+            setattr(purchase, field, value)
     await db.flush()
     # What the shop owes the vendor for this bill, due after the vendor's credit days. Finance lists it under Payables, and a payment
     # recorded there is what the ledger shows as paid.
     vendor = await db.get(Vendor, payload.vendor_id)
     start = payload.invoice_date or date.today()
-    db.add(
-        Payable(
-            vendor_id=payload.vendor_id, purchase_id=purchase.id, original_amount=total, amount_due=total,
-            due_date=start + timedelta(days=int(vendor.credit_days or 0) if vendor else 0), status="outstanding",
-        )
-    )
+    if payable is None:
+        payable = Payable(purchase_id=purchase.id)
+        db.add(payable)
+    due = max(float(total) - paid, 0)
+    payable.vendor_id, payable.original_amount, payable.amount_due = payload.vendor_id, total, due
+    payable.due_date = start + timedelta(days=int(vendor.credit_days or 0) if vendor else 0)
+    payable.status = "paid" if due <= 0.005 else "partially_paid" if paid > 0.005 else "outstanding"
 
     notes: list[str] = []
     await _apply_price_actions(db, rows, payload, current, notes)
 
-    store_stock: dict[uuid.UUID, float] = {}
-    warehouse_stock: dict[tuple[uuid.UUID, uuid.UUID], float] = {}
     for item, product, gst_rate, amounts, into_stock in rows:
         batch_no = (item.batch_no or "").strip()
         db.add(
@@ -153,12 +217,14 @@ async def record_purchase(db: AsyncSession, payload: PurchaseCreate, current: Cu
                 batch.purchase_cost = unit_cost
 
     # One stock movement per product per bill (the same product on two lines, for example two batches, is added together)
+    # The stock ledger is only ever added to: a correction is its own movement (one per product), for the difference.
+    source_type, source_id = ("purchase_item", purchase.id) if existing is None else ("purchase_edit", uuid.uuid4())
     for product_id, qty in store_stock.items():
-        if qty == 0:
+        if round(qty, 3) == 0:
             continue
         await apply_movement(
             db, product_id=product_id, store_id=payload.store_id, delta=qty, reason_code="purchase_receipt",
-            source_type="purchase_item", source_id=purchase.id, created_by=current.user_id, device_id=current.device_id,
+            source_type=source_type, source_id=source_id, created_by=current.user_id, device_id=current.device_id,
         )
     for (product_id, warehouse_id), qty in warehouse_stock.items():
         if qty != 0:
@@ -173,7 +239,8 @@ async def record_purchase(db: AsyncSession, payload: PurchaseCreate, current: Cu
         role_code=current.role_code,
         store_id=payload.store_id,
         device_id=current.device_id,
-        action="purchase.created",
+        action="purchase.created" if existing is None else "purchase.updated",
+        old_value=old_value,
         entity_type="purchase",
         entity_id=purchase.id,
         new_value={"total_amount": float(total), "vendor_id": str(payload.vendor_id), "lines": len(rows), "source": source, "without_gst": payload.without_gst, "rate_includes_gst": inclusive,
