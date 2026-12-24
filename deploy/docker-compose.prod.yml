@@ -1,14 +1,38 @@
 # Production stack on the VPS (copied to /opt/gropto by the deploy workflow).
-# The API image comes from GitHub Container Registry; Postgres is a managed service (Supabase). Here run the API, the Caddy TLS
-# proxy and, only when wanted, the Celery worker (profile "worker") and a Redis (profile "redis"). With one API process the app
+# The API image comes from GitHub Container Registry. Here run Postgres, the API, the Caddy TLS proxy and, only when wanted, the Celery worker (profile "worker") and a Redis (profile "redis"). With one API process the app
 # needs no Redis at all: rate limits and lockouts are kept in memory, which is correct for a single process.
 # Configuration is /opt/gropto/.env.
 #
 # IMAGE is set by remote-deploy.sh, e.g. ghcr.io/<owner>/<repo>:<commit sha>.
 services:
+  # The only copy of the live data is the postgres_data volume: never run `docker compose down -v` here.
+  # Stay on major version 17 until the data is dumped and restored into a newer one.
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: gropto
+      POSTGRES_DB: gropto
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --locale-provider=icu --icu-locale=en-US
+    # this server only: from a computer, reach it through an SSH tunnel
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      # over TCP: the socket also answers while the image is still initialising a new database
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gropto"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
   api:
     image: ${IMAGE:?set IMAGE}
     env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
     expose:
@@ -27,6 +51,9 @@ services:
     image: ${IMAGE:?set IMAGE}
     env_file: .env
     profiles: ["worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info", "--concurrency=4", "-Q", "notifications"]
     restart: unless-stopped
 
@@ -42,12 +69,18 @@ services:
     image: ${IMAGE:?set IMAGE}
     env_file: .env
     command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     profiles: ["tools"]
 
   backup:
     image: ${IMAGE:?set IMAGE}
     env_file: .env
     command: ["python", "-m", "scripts.backup_db", "--dir", "/backups", "--keep-days", "14"]
+    depends_on:
+      postgres:
+        condition: service_healthy
     volumes:
       - ./backups:/backups
     profiles: ["tools"]
@@ -69,5 +102,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  postgres_data:
   caddy_data:
   caddy_config:

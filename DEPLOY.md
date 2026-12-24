@@ -14,8 +14,7 @@ VPS. Pull requests run the tests and a Docker build only. The pipeline is `.gith
 | `api` | the FastAPI app (gunicorn), reachable only through Caddy |
 | `worker` | the Celery worker for notifications |
 | `caddy` | public ports 80 and 443, HTTPS certificate handled for you |
-
-Postgres (Supabase) and Redis (Upstash) stay managed services; their addresses come from `.env`.
+| `postgres` | the database (see "The database" below), reachable only from this server |
 
 ## One-time setup
 
@@ -48,7 +47,9 @@ and nothing breaks.
 **4. `PROD_ENV` contents.** Copy `.env.example` and fill it in. At least:
 
 ```
-DATABASE_URL=postgresql+asyncpg://...      # Supabase pooler connection string (see "Supabase" below)
+POSTGRES_PASSWORD=<long random password>   # letters and digits only: openssl rand -hex 24
+DATABASE_URL=postgresql+asyncpg://gropto:<that password>@postgres:5432/gropto
+MIGRATION_DATABASE_URL=postgresql+asyncpg://gropto:<that password>@postgres:5432/gropto
 JWT_SECRET=<long random string>            # python -c "import secrets; print(secrets.token_urlsafe(48))"
 ENVIRONMENT=production
 CORS_ORIGINS=app://.,https://your-domain
@@ -73,21 +74,25 @@ payment, WhatsApp, SMS and email keys when you use them.
 
 Then check it: `curl https://<your-domain>/health/ready`
 
-## Supabase and Upstash (already set up)
+## The database (Postgres on this server)
 
-The database (Supabase) is already created. A deploy ships the backend and **applies any database migration the new version
-has by itself** (after a backup); when there is none it does not touch the database. CI never touches it (it proves the
-migrations on a throwaway Postgres).
+Postgres 17 runs in the `postgres` container and its data is in the Docker volume `gropto_postgres_data`. Never run
+`docker compose down -v` and never delete that volume: it is the live data. CI never touches it (it proves the migrations on a
+throwaway Postgres).
 
-- `PROD_ENV` carries the **production** connection strings (the password there is the production one, not your local
-  `.env`'s): `DATABASE_URL` (`postgresql+asyncpg://...`, Supabase pooler) and `REDIS_URL` (`rediss://...`, Upstash).
-- Session pooler (port 5432) caps at 15 connections, so keep `WEB_CONCURRENCY=1`.
-- The deploy job stops early with a clear message if `PROD_ENV` has no `DATABASE_URL` or `JWT_SECRET`, if the URL is not
-  `postgresql+asyncpg://`, or if it points at localhost.
+- `PROD_ENV` needs `POSTGRES_PASSWORD` (letters and digits only) and the same password inside `DATABASE_URL` and
+  `MIGRATION_DATABASE_URL`: `postgresql+asyncpg://gropto:<password>@postgres:5432/gropto`. The password is set when the volume
+  is first created; changing it in `PROD_ENV` alone does not change it in the database.
+- **Backups:** every day at 02:00 India time, and before each migration, into `/opt/gropto/backups` (14 days kept). They are on
+  the same disk as the database, so copy them somewhere else too:
+  `scp -i gropto_deploy "root@<server-ip>:/opt/gropto/backups/*.dump" <folder>`
+- **From your computer:** the port is not public. Open a tunnel with `ssh -i gropto_deploy -L 5433:127.0.0.1:5432 root@<server-ip>`
+  and use `localhost:5433`.
+- **Restore:** `docker compose -f docker-compose.prod.yml exec -T postgres pg_restore -U gropto -d <empty database> --no-owner < backups/<file>.dump`
 - **When you add a migration:** just merge it. The deploy checks whether the database is behind (`alembic current --check-heads`);
-  if it is, it takes a best-effort `pg_dump`, runs `alembic upgrade head`, and only then switches to the new version. Nothing to
+  if it is, it takes a `pg_dump` (the deploy stops if that fails), runs `alembic upgrade head`, and only then switches to the new version. Nothing to
   tick. If the migration fails the deploy stops, nothing is switched, and the current version keeps serving. For this, `PROD_ENV`
-  also needs `MIGRATION_DATABASE_URL` (session pooler, port 5432). To deploy WITHOUT migrating (rare), run the workflow by hand
+  also needs `MIGRATION_DATABASE_URL`. To deploy WITHOUT migrating (rare), run the workflow by hand
   and tick "Do NOT apply database migrations".
 
 ## How a deploy works

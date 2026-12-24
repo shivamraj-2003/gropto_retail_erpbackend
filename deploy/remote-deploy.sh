@@ -31,12 +31,10 @@ case "${RUN_MIGRATIONS:-auto}" in
 esac
 
 if [ "$need_migrations" = "true" ]; then
-  # A dump first. Best effort: a failed dump (for example a pg_dump older than the Supabase server) does not stop the deploy.
+  # A dump first. It is the only way back, so a failed dump stops the deploy; the current version keeps serving.
   echo "==> Backing up the database before migrating"
   mkdir -p backups && chown 10001 backups 2>/dev/null || true
-  if ! IMAGE="$NEW_IMAGE" "${COMPOSE[@]}" run --rm backup; then
-    echo "!! Backup did not complete - continuing; Supabase keeps its own backups."
-  fi
+  IMAGE="$NEW_IMAGE" "${COMPOSE[@]}" run --rm backup
   echo "==> Applying database migrations"
   IMAGE="$NEW_IMAGE" "${COMPOSE[@]}" run --rm migrate
 else
@@ -49,7 +47,7 @@ if grep -qE "^REDIS_URL=.+" .env 2>/dev/null && ! grep -qiE "^CELERY_ENABLED=fal
   SERVICES="api caddy worker"
 else
   echo "==> Worker is off (no REDIS_URL, or CELERY_ENABLED=false)"
-  "${COMPOSE[@]}" --profile worker rm -sf worker >/dev/null 2>&1 || true
+  IMAGE="$NEW_IMAGE" "${COMPOSE[@]}" --profile worker rm -sf worker >/dev/null 2>&1 || true
 fi
 
 echo "==> Starting the new version"
@@ -76,5 +74,9 @@ if [ "$healthy" != true ]; then
 fi
 
 echo "$NEW_IMAGE" > .current_image
+# Daily database backup at 02:00 India time (20:30 UTC), kept 14 days in ./backups
+cat > /etc/cron.d/gropto-backup <<'CRON'
+30 20 * * * root cd /opt/gropto && IMAGE=$(cat .current_image) docker compose -f docker-compose.prod.yml run --rm -T backup >> backups/backup.log 2>&1
+CRON
 docker image prune -f >/dev/null
 echo "==> Deployed $NEW_IMAGE"
